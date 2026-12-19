@@ -45,3 +45,8 @@ lto = true
 opt-level = 3
 panic = "abort"
 strip = true
+
+# Stripping build-time dylibs (proc macros) makes them unloadable on macOS 27
+# ("mis-aligned LINKEDIT string pool"). The app binary is still stripped.
+[profile.release.build-override]
+strip = false
