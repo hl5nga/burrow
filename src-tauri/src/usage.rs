@@ -40,7 +40,13 @@ pub struct UsageSample {
     pub seven_day: Option<Window>,
     /// The hook wrote data, but without rate limits (API-key login).
     pub no_limits: bool,
+    /// Which generation of the status-line script is on that host (1 = the first, usage only).
+    pub script_version: u32,
 }
+
+/// The generation of `usage-statusline.sh` this build ships.
+#[allow(dead_code)] // the frontend compares against this number
+pub const SCRIPT_VERSION: u32 = 2;
 
 fn window(v: &Value) -> Option<Window> {
     let percent = v.get("used_percentage")?.as_f64()?;
@@ -63,6 +69,7 @@ fn parse(out: &str) -> UsageSample {
         };
         match key {
             "installed" => sample.installed = value == "1",
+            "version" => sample.script_version = value.parse().unwrap_or(1),
             "now" => now = value.parse::<i64>().ok(),
             "mtime" => mtime = value.parse::<i64>().ok(),
             "json" => {
@@ -214,6 +221,22 @@ pub fn usage_install(
     write_settings(&store, &profile_id, &merged)
 }
 
+/// Rewrites only the script file of an already installed hook (settings.json is
+/// not touched), so hosts set up by an older Burrow gain newer features.
+#[tauri::command(async)]
+pub fn usage_upgrade_script(
+    store: tauri::State<'_, Arc<Store>>,
+    profile_id: Option<String>,
+) -> Result<(), String> {
+    let script = format!(
+        "d=\"$HOME/.burrow\"; [ -f \"$d/usage-statusline.sh\" ] || exit 0; \
+         cat > \"$d/usage-statusline.sh.new\" <<'BURROW_USAGE_EOF'\n{}BURROW_USAGE_EOF\n\
+         chmod 755 \"$d/usage-statusline.sh.new\" && mv \"$d/usage-statusline.sh.new\" \"$d/usage-statusline.sh\"\n",
+        STATUSLINE_SCRIPT
+    );
+    run(&store, &profile_id, &script).map(|_| ())
+}
+
 #[tauri::command(async)]
 pub fn usage_uninstall(
     store: tauri::State<'_, Arc<Store>>,
@@ -286,6 +309,56 @@ mod tests {
         let v: Value = serde_json::from_str(&without_statusline(&ours).unwrap()).unwrap();
         assert!(v.get("statusLine").is_none());
         assert_eq!(v["model"], "opus");
+    }
+
+    #[test]
+    fn status_script_keeps_a_copy_per_tmux_pane() {
+        // (TMUX_PANE, whether a per-pane copy is expected)
+        for (n, (pane, expect)) in [("%7", true), ("", false), ("%x", false)]
+            .iter()
+            .enumerate()
+        {
+            let home =
+                std::env::temp_dir().join(format!("burrow-pane-test-{}-{n}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&home);
+            std::fs::create_dir_all(&home).unwrap();
+            let mut child = Command::new("/bin/sh")
+                .arg("-c")
+                .arg(STATUSLINE_SCRIPT)
+                .env("HOME", &home)
+                .env("TMUX_PANE", pane)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap();
+            child
+                .stdin
+                .take()
+                .unwrap()
+                .write_all(b"{\"model\":{\"display_name\":\"Opus\"}}")
+                .unwrap();
+            child.wait_with_output().unwrap();
+            assert!(home.join(".burrow/usage.json").exists());
+            let copy = home.join(".burrow/panes/7.json");
+            assert_eq!(copy.exists(), *expect, "TMUX_PANE={pane:?}");
+            if *expect {
+                assert_eq!(
+                    std::fs::read_to_string(&copy).unwrap(),
+                    "{\"model\":{\"display_name\":\"Opus\"}}"
+                );
+            } else {
+                assert!(!home.join(".burrow/panes").exists());
+            }
+            let _ = std::fs::remove_dir_all(&home);
+        }
+    }
+
+    #[test]
+    fn script_version_matches_the_shipped_script() {
+        let line = format!("# burrow-statusline-version: {SCRIPT_VERSION}");
+        assert!(STATUSLINE_SCRIPT.lines().any(|l| l == line));
+        assert_eq!(parse("burrow:version:2\n").script_version, 2);
+        assert_eq!(parse("burrow:installed:1\n").script_version, 0);
     }
 
     #[test]

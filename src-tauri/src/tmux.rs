@@ -28,6 +28,54 @@ pub struct Pane {
     pub active: bool,
     /// The bottom of the pane's screen, joined lines, no colors.
     pub screen: String,
+    /// Claude Code's model name for this pane ("Opus 4.7"), from its status-line
+    /// hook (see usage-statusline.sh). None without the hook or when stale.
+    pub model: Option<String>,
+    /// The reasoning effort the hook reported ("high"), when it reports one.
+    pub effort: Option<String>,
+    /// The git branch of the pane's current folder, None outside a repository.
+    pub branch: Option<String>,
+}
+
+/// Older than this, the hook's data no longer says what the pane runs.
+const META_MAX_AGE_SECS: i64 = 7 * 24 * 3600;
+
+fn model_name(v: &serde_json::Value) -> Option<String> {
+    let model = v.get("model")?;
+    model
+        .as_str()
+        .or_else(|| model.get("display_name").and_then(|x| x.as_str()))
+        .or_else(|| model.get("id").and_then(|x| x.as_str()))
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(Into::into)
+}
+
+/// A value under any key named like "effort" (at most four levels down). The
+/// hook's JSON shape is Claude Code's to change, so this looks rather than
+/// assuming one path.
+fn effort_level(v: &serde_json::Value, depth: u8) -> Option<String> {
+    let obj = v.as_object()?;
+    for (key, value) in obj {
+        if key.to_ascii_lowercase().contains("effort") {
+            let text = value.as_str().or_else(|| {
+                ["level", "value", "name", "current"]
+                    .iter()
+                    .find_map(|k| value.get(*k).and_then(|x| x.as_str()))
+            });
+            if let Some(t) = text.map(str::trim).filter(|t| !t.is_empty()) {
+                return Some(t.to_string());
+            }
+        }
+    }
+    if depth < 4 {
+        for value in obj.values() {
+            if let Some(found) = effort_level(value, depth + 1) {
+                return Some(found);
+            }
+        }
+    }
+    None
 }
 
 #[derive(Debug, Serialize, PartialEq)]
@@ -74,8 +122,30 @@ fn parse(out: &str) -> TmuxPanes {
                 command: command.into(),
                 active: pane_active == "1" && window_active == "1",
                 screen: String::new(),
+                model: None,
+                effort: None,
+                branch: None,
             });
             capturing = None;
+        } else if let Some(rest) = line.strip_prefix("burrow:meta ") {
+            let mut f = rest.splitn(3, ' ');
+            if let (Some(id), Some(age), Some(json)) = (f.next(), f.next(), f.next()) {
+                let fresh = age.parse::<i64>().is_ok_and(|a| a <= META_MAX_AGE_SECS);
+                if let (true, Some(i), Ok(v)) = (
+                    fresh,
+                    panes.iter().position(|p| p.id == id),
+                    serde_json::from_str::<serde_json::Value>(json),
+                ) {
+                    panes[i].model = model_name(&v);
+                    panes[i].effort = effort_level(&v, 0);
+                }
+            }
+        } else if let Some(rest) = line.strip_prefix("burrow:git ") {
+            if let Some((id, branch)) = rest.split_once(' ') {
+                if let Some(p) = panes.iter_mut().find(|p| p.id == id) {
+                    p.branch = Some(branch.trim().to_string()).filter(|b| !b.is_empty());
+                }
+            }
         } else if let Some(id) = line.strip_prefix("burrow:capture ") {
             capturing = panes.iter().position(|p| p.id == id);
         } else if let (Some(i), Some(text)) = (capturing, line.strip_prefix('|')) {
@@ -215,6 +285,73 @@ mod tests {
         assert!(!panes[1].active, "active pane of an inactive window");
         assert_eq!(panes[0].screen, "> fix it\n  ? for shortcuts");
         assert_eq!(panes[1].screen, "$ ls");
+    }
+
+    #[test]
+    fn git_branch_comes_from_the_pane_folder() {
+        let out = "burrow:pane %0 0 0 1 1 zsh::burrow::be::burrow::main\n\
+                   burrow:pane %1 1 0 0 0 zsh::burrow::fe::burrow::main\n\
+                   burrow:git %0 feat/qa-portal-setup\n\
+                   burrow:capture %0\n|x\n\
+                   burrow:capture %1\n|y\n";
+        let TmuxPanes::Panes { panes } = parse(out) else {
+            panic!("no panes")
+        };
+        assert_eq!(panes[0].branch.as_deref(), Some("feat/qa-portal-setup"));
+        assert_eq!(panes[1].branch, None);
+    }
+
+    #[test]
+    fn claude_models_come_from_the_hook_data() {
+        let meta = |id: &str, age: i64, json: &str| format!("burrow:meta {id} {age} {json}\n");
+        let out = format!(
+            "burrow:pane %0 0 0 1 1 claude::burrow::cpo::burrow::s\n\
+             burrow:pane %1 1 0 1 0 claude::burrow::be::burrow::s\n\
+             burrow:pane %2 2 0 1 0 claude::burrow::fe::burrow::s\n\
+             burrow:pane %3 3 0 1 0 zsh::burrow::sh::burrow::s\n{}{}{}\
+             burrow:capture %0\n|x\n",
+            meta(
+                "%0",
+                5,
+                r#"{"model":{"id":"claude-opus-4","display_name":"Opus 4.7"},"effort":"high"}"#
+            ),
+            meta(
+                "%1",
+                5,
+                r#"{"model":{"id":"claude-sonnet-4"},"thinking":{"effort_level":"medium"}}"#
+            ),
+            meta("%2", 8 * 24 * 3600, r#"{"model":{"display_name":"Old"}}"#),
+        );
+        let TmuxPanes::Panes { panes } = parse(&out) else {
+            panic!("no panes")
+        };
+        assert_eq!(panes[0].model.as_deref(), Some("Opus 4.7"));
+        assert_eq!(panes[0].effort.as_deref(), Some("high"));
+        assert_eq!(panes[1].model.as_deref(), Some("claude-sonnet-4"));
+        assert_eq!(panes[1].effort.as_deref(), Some("medium"));
+        assert_eq!(panes[2].model, None, "stale data is ignored");
+        assert_eq!(panes[3].model, None);
+        assert_eq!(panes[0].screen, "x");
+    }
+
+    #[test]
+    fn model_and_effort_tolerate_other_shapes() {
+        use serde_json::json;
+        assert_eq!(
+            model_name(&json!({"model":"opus"})).as_deref(),
+            Some("opus")
+        );
+        assert_eq!(model_name(&json!({"model":{}})), None);
+        assert_eq!(model_name(&json!({})), None);
+        assert_eq!(
+            effort_level(
+                &json!({"a":{"b":{"reasoning_effort":{"level":"xhigh"}}}}),
+                0
+            )
+            .as_deref(),
+            Some("xhigh")
+        );
+        assert_eq!(effort_level(&json!({"model":{"id":"x"}}), 0), None);
     }
 
     #[test]

@@ -2,8 +2,8 @@ import { chooseDialog } from "./dialog";
 import { t } from "../i18n";
 
 /**
- * One shared confirmation for every way the app can be asked to close: the
- * last tab's ⌘W/×, the red traffic light, ⌘Q, Dock "Quit", and the menu's
+ * One shared confirmation for every way the app can be asked to close (closing
+ * tabs never does): the red traffic light, ⌘Q, Dock "Quit", and the menu's
  * "Burrow 종료" — window.close() emits the same close-requested event as
  * those do, so a single dialog covers them all (see lib.rs's ConfirmedExit).
  */

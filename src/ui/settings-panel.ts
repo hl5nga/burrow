@@ -2,6 +2,21 @@ import { getLocale, LOCALES, onLocaleChange, saveLocale, t } from "../i18n";
 import { FLAG, LABEL } from "./language-chip";
 import { current as theme, saveTheme, THEMES } from "./theme-settings";
 import {
+  ai,
+  clearKey,
+  DEFAULT_MODEL,
+  keySaved,
+  modelFor,
+  PROVIDER_LABEL,
+  PROVIDERS,
+  saveAiSettings,
+  saveKey,
+  SCREEN_LINE_CHOICES,
+  setModel,
+  type Provider,
+} from "./ai-settings";
+import { showToast } from "./toast";
+import {
   current as text,
   DEFAULT_TEXT_SETTINGS,
   FONT_SIZES,
@@ -24,6 +39,8 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, c
  */
 export class SettingsPanel {
   private overlay?: HTMLElement;
+  /** Whether each provider has a key in the Keychain (the key itself is never readable). */
+  private keyState: Partial<Record<Provider, boolean>> = {};
 
   constructor(
     /** Applies a theme to the open terminals (the page's own colors change in saveTheme). */
@@ -75,6 +92,12 @@ export class SettingsPanel {
     document.body.append(overlay);
     this.render();
     overlay.focus();
+    void this.refreshKeys();
+  }
+
+  private async refreshKeys() {
+    for (const provider of PROVIDERS) this.keyState[provider] = await keySaved(provider);
+    this.render();
   }
 
   private section(title: string, ...body: HTMLElement[]): HTMLElement {
@@ -92,6 +115,7 @@ export class SettingsPanel {
       this.languageSection(),
       this.themeSection(),
       this.textSection(),
+      this.aiSection(),
       this.footer(),
     );
   }
@@ -174,6 +198,113 @@ export class SettingsPanel {
       text.lineLevel === DEFAULT_TEXT_SETTINGS.lineLevel;
     reset.addEventListener("click", () => void this.setText({ ...DEFAULT_TEXT_SETTINGS }));
     return this.section(t("textChip.head"), fontRow, lineRow, reset);
+  }
+
+  private aiSection(): HTMLElement {
+    const provider = ai.provider;
+    const providerRow = el("div", "text-row");
+    providerRow.append(el("span", "text-row-label", t("ai.settings.provider")));
+    const toggle = el("div", "type-toggle");
+    for (const id of PROVIDERS) {
+      const opt = el("button", id === provider ? "opt active" : "opt", PROVIDER_LABEL[id]);
+      opt.type = "button";
+      opt.addEventListener("click", async () => {
+        await saveAiSettings({ provider: id });
+        this.render();
+      });
+      toggle.append(opt);
+    }
+    providerRow.append(toggle);
+
+    const modelRow = el("label", "ai-field");
+    modelRow.append(el("span", "text-row-label", t("ai.settings.model")));
+    const model = el("input", "ai-input");
+    model.type = "text";
+    model.spellcheck = false;
+    model.autocomplete = "off";
+    model.placeholder = DEFAULT_MODEL[provider];
+    model.value = modelFor(provider);
+    model.addEventListener("change", () => void setModel(provider, model.value.trim()));
+    modelRow.append(model);
+
+    const keyRow = el("div", "ai-field");
+    keyRow.append(
+      el("span", "text-row-label", t("ai.settings.key", { provider: PROVIDER_LABEL[provider] })),
+    );
+    if (this.keyState[provider]) {
+      const saved = el("span", "ai-key-saved", t("ai.settings.keySaved"));
+      const clear = el("button", "btn ghost", t("ai.settings.keyClear"));
+      clear.type = "button";
+      clear.addEventListener("click", async () => {
+        await clearKey(provider).catch(() => {});
+        this.keyState[provider] = false;
+        this.render();
+      });
+      keyRow.append(saved, clear);
+    } else {
+      const input = el("input", "ai-input");
+      input.type = "password";
+      input.autocomplete = "off";
+      input.spellcheck = false;
+      input.placeholder = t("ai.settings.keyPlaceholder");
+      const save = el("button", "btn", t("ai.settings.keySave"));
+      save.type = "button";
+      const submit = async () => {
+        const key = input.value.trim();
+        if (!key) return;
+        try {
+          await saveKey(provider, key);
+        } catch (err) {
+          showToast(t("ai.settings.keyFailed", { error: String(err) }));
+          return;
+        }
+        this.keyState[provider] = true;
+        this.render();
+      };
+      save.addEventListener("click", () => void submit());
+      input.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" && !e.isComposing) {
+          e.preventDefault();
+          void submit();
+        }
+      });
+      keyRow.append(input, save);
+    }
+
+    const screenRow = el("label", "check ai-check");
+    const include = el("input");
+    include.type = "checkbox";
+    include.checked = ai.includeScreen;
+    include.addEventListener("change", async () => {
+      await saveAiSettings({ includeScreen: include.checked });
+      this.render();
+    });
+    screenRow.append(include, document.createTextNode(` ${t("ai.settings.includeScreen")}`));
+
+    const linesRow = el("div", "text-row");
+    linesRow.append(el("span", "text-row-label", t("ai.settings.lines")));
+    const lines = el("div", "type-toggle");
+    for (const n of SCREEN_LINE_CHOICES) {
+      const opt = el("button", n === ai.screenLines ? "opt active" : "opt", String(n));
+      opt.type = "button";
+      opt.disabled = !ai.includeScreen;
+      opt.addEventListener("click", async () => {
+        await saveAiSettings({ screenLines: n });
+        this.render();
+      });
+      lines.append(opt);
+    }
+    linesRow.append(lines);
+
+    return this.section(
+      t("ai.settings.head"),
+      providerRow,
+      modelRow,
+      keyRow,
+      el("p", "ai-hint", t("ai.settings.keyHint")),
+      screenRow,
+      linesRow,
+    );
   }
 
   private footer(): HTMLElement {

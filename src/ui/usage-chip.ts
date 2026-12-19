@@ -14,7 +14,12 @@ interface UsageSample {
   fiveHour?: Window;
   sevenDay?: Window;
   noLimits: boolean;
+  /** Generation of the status-line script on that host (older ones don't report each window's model). */
+  scriptVersion: number;
 }
+
+/** The status-line script generation this build ships (usage.rs SCRIPT_VERSION). */
+const SCRIPT_VERSION = 2;
 
 const POLL_MS = 30_000;
 
@@ -44,6 +49,8 @@ export class UsageMonitor {
   private readonly card = document.createElement("div");
   private readonly samples = new Map<string, { at: number; sample: UsageSample }>();
   private readonly inFlight = new Set<string>();
+  /** Hosts whose installed script was refreshed this run, so it happens once. */
+  private readonly upgraded = new Set<string>();
   private active?: ResourceTarget;
 
   constructor(
@@ -101,6 +108,13 @@ export class UsageMonitor {
         profileId: target.profileId ?? null,
       });
       this.samples.set(key, { at: Date.now(), sample });
+      // A hook installed by an older Burrow: refresh its script (settings.json stays untouched).
+      if (sample.installed && sample.scriptVersion < SCRIPT_VERSION && !this.upgraded.has(key)) {
+        this.upgraded.add(key);
+        void invoke("usage_upgrade_script", { profileId: target.profileId ?? null }).catch(() => {
+          this.upgraded.delete(key);
+        });
+      }
     } catch {
       // Unreachable host or no shell access: keep the last numbers, retry later.
       const old = this.samples.get(key);

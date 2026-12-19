@@ -78,6 +78,11 @@ export class DraftEditor {
   private readonly head = el("div", "draft-head");
   private readonly titleText = el("span", "draft-title");
   private readonly where = el("span", "draft-where");
+  private readonly langButton = el("button", "draft-lang");
+  /** The input-language chip in the status bar, after the slot chips. */
+  private readonly langChip = el("button", "draft-chip lang");
+  private langId = "";
+  private langHotkey = "";
   private readonly modeButton = el("button", "draft-head-btn");
   private readonly recentButton = el("button", "draft-head-btn");
   private readonly closeButton = el("button", "draft-close", "×");
@@ -125,9 +130,21 @@ export class DraftEditor {
     this.refreshButton.addEventListener("click", () => void this.refreshTargets());
     this.closeButton.type = "button";
     this.closeButton.addEventListener("click", () => this.hide());
+    this.langChip.type = "button";
+    this.langChip.addEventListener("mousedown", (e) => e.preventDefault());
+    this.langChip.addEventListener("click", () => void this.toggleLanguage());
+    this.chips.append(this.langChip);
+    window.setInterval(() => void this.refreshLanguage(), 1000);
+    window.addEventListener("focus", () => void this.refreshLanguage());
+    void this.refreshLanguage();
+    this.langButton.type = "button";
+    // Keep the textarea focused (and its composition alive) while clicking.
+    this.langButton.addEventListener("mousedown", (e) => e.preventDefault());
+    this.langButton.addEventListener("click", () => void this.toggleLanguage());
     this.head.append(
       this.titleText,
       this.where,
+      this.langButton,
       this.modeButton,
       this.recentButton,
       this.closeButton,
@@ -242,9 +259,56 @@ export class DraftEditor {
     this.place();
     this.renderChips();
     void this.refreshTargets();
+    void this.refreshLanguage();
     this.area.focus();
     const at = Math.min(this.data.current.cursor, this.area.value.length);
     this.area.setSelectionRange(at, at);
+  }
+
+  /** Short label for an input source id: 한 / EN / the source's own name. */
+  private langLabel(id: string): string {
+    if (!id) return "?";
+    if (id.includes("Korean")) return "한";
+    if (/keylayout\.(ABC|US)/.test(id)) return "EN";
+    const name = id.split(".").pop() ?? id;
+    return name.slice(0, 3).toUpperCase();
+  }
+
+  private showLanguage(id: string) {
+    this.langId = id;
+    this.langButton.textContent = this.langLabel(id);
+    this.langChip.textContent = this.langLabel(id);
+    const ko = id.includes("Korean");
+    this.langButton.classList.toggle("ko", ko);
+    this.langChip.classList.toggle("ko", ko);
+    const title = this.langHotkey
+      ? t("draft.langHint", { key: this.langHotkey })
+      : t("draft.langHintPlain");
+    this.langButton.title = title;
+    this.langChip.title = title;
+  }
+
+  async refreshLanguage() {
+    try {
+      this.showLanguage(await invoke<string>("input_source_get"));
+    } catch {
+      /* the indicator just keeps its last value */
+    }
+  }
+
+  /** Flips Korean/English with Burrow's own shortcut (the system key sometimes drops a press). */
+  async toggleLanguage() {
+    try {
+      const id = await invoke<string>("input_source_toggle");
+      this.showLanguage(id);
+    } catch (err) {
+      showToast(t("draft.langFailed", { error: String(err) }));
+    }
+  }
+
+  setLangHotkey(label: string) {
+    this.langHotkey = label;
+    this.showLanguage(this.langId);
   }
 
   hide() {

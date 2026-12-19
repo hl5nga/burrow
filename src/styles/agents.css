@@ -39,8 +39,8 @@
 
 .agents-head .kbd {
   font-family: var(--mono);
-  font-size: 11.5px;
-  color: var(--text-dim);
+  font-size: 12.5px;
+  color: var(--text-hi);
 }
 
 .agents-empty,
@@ -243,4 +243,12 @@
 /* 에러는 오렌지·그레이와 구분되어야 눈에 띄므로 빨강을 유지한다. */
 .agent-chip.error .agent-chip-dot {
   color: var(--status-red);
+}
+
+.agent-model {
+  margin-left: 8px;
+  font-family: var(--mono);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-mid);
 }

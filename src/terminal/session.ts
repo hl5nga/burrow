@@ -54,6 +54,8 @@ export interface TerminalSession {
   restart(): Promise<void>;
   /** The bottom `lines` rows of the live screen as plain text (no colors). */
   screenText(lines: number): string;
+  /** The bottom `lines` rows including scrollback, as plain text (for sending context out). */
+  contextText(lines: number): string;
   /** Copies the selection; false (and nothing copied) when there is none. */
   copySelection(): Promise<boolean>;
   /** Pastes as the terminal would, honoring bracketed paste mode. */
@@ -332,6 +334,15 @@ export async function openTerminalSession(
       }
       while (rows.length && !rows[rows.length - 1].trim()) rows.pop();
       return rows.slice(-lines).join("\n");
+    },
+    contextText(lines) {
+      const buffer = term.buffer.active;
+      const last = buffer.baseY + term.rows - 1;
+      const rows: string[] = [];
+      for (let y = Math.max(0, last - lines + 1); y <= last; y++) {
+        rows.push(buffer.getLine(y)?.translateToString(true) ?? "");
+      }
+      return rows.join("\n");
     },
     send: (data) => write(data),
     setTextSize(fontSize, lineHeight) {

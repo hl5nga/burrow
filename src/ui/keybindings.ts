@@ -121,7 +121,8 @@ export class Keybindings {
       e.stopPropagation();
       return this.close();
     }
-    if (e.isComposing) return;
+    // Mid-composition only modified keys count (the language switch must work then).
+    if (e.isComposing && !e.metaKey && !e.ctrlKey && !e.altKey) return;
     // Plain typing never reaches the lookup.
     if (!e.metaKey && !e.ctrlKey && !e.altKey && !/^F\d+$/.test(e.code)) return;
     const combo = eventToCombo(e);
@@ -133,6 +134,11 @@ export class Keybindings {
     if (handled === false) return;
     e.preventDefault();
     e.stopPropagation();
+  }
+
+  /** The raw combo bound to an action ("" when unbound). */
+  combo(action: string): string {
+    return this.bindings.find((x) => x.action === action)?.keys ?? "";
   }
 
   /** The combo currently bound to an action, for menus and hints. */

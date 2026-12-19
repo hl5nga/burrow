@@ -29,6 +29,8 @@ import { Keybindings } from "./ui/keybindings";
 import { FileBrowser } from "./ui/file-browser";
 import { Launcher, resolveAutoOpen, type LauncherEntry } from "./ui/launcher";
 import { NetworkChip } from "./ui/network-chip";
+import { AiSuggest } from "./ui/ai-suggest";
+import { loadAiSettings } from "./ui/ai-settings";
 import { loadTextSettings } from "./ui/text-settings";
 import { loadTheme } from "./ui/theme-settings";
 import { loadLocale, t, onLocaleChange } from "./i18n";
@@ -43,6 +45,7 @@ import "./styles/palette.css";
 import "./styles/frequent-panel.css";
 import "./styles/tasks.css";
 import "./styles/draft.css";
+import "./styles/ai.css";
 import "./styles/command-manager.css";
 import "./styles/blocks.css";
 import "./styles/hud.css";
@@ -121,6 +124,10 @@ status.transport.addEventListener("click", () => {
   if (tabs.reconnectNow()) showToast(t("statusbar.reconnectingNow"));
 });
 
+// Set once the agent monitor exists: the git branch of the tmux window being
+// looked at, which beats the one the shell hook last reported for the tab.
+let tmuxBranch: () => string | undefined = () => undefined;
+
 function showContext(context: SessionContext | undefined) {
   lastContext = context;
   status.host.textContent = context?.host ?? "local";
@@ -133,8 +140,9 @@ function showContext(context: SessionContext | undefined) {
   // into by hand, outside Burrow's SSH profiles) — not just because cwd
   // hasn't arrived yet, since the file browser can still fetch it itself now.
   status.cwd.classList.toggle("placeholder", !!tabs.activeTarget()?.foreignShell);
-  status.branch.hidden = !context?.branch;
-  status.branchName.textContent = context?.branch ?? "";
+  const branch = tmuxBranch() ?? context?.branch ?? "";
+  status.branch.hidden = !branch;
+  status.branchName.textContent = branch;
 }
 
 const tabs = new TabManager(
@@ -161,15 +169,8 @@ const tabs = new TabManager(
       usage.activeChanged();
       updateAgentStatusBar();
     },
-    confirmCloseLastTab: async () => {
-      if (!(await confirmCloseWindow())) return false;
-      // remove() goes on to call onLastTabClosed() -> window.close(), which
-      // would otherwise hit the same native CloseRequested interception
-      // (lib.rs's ConfirmedExit) and ask a second, redundant time.
-      await invoke("confirm_exit").catch(() => {});
-      return true;
-    },
-    onLastTabClosed: () => getCurrentWindow().close(),
+    // Closing every tab leaves the app running on the connection list.
+    onLastTabClosed: () => void newTabPicker(),
     onNewTabRequest: () => void newTabPicker(),
     reconnectVpn: async (profileId) => {
       const file = await invoke<{ commands: StoredCommand[] }>("store_get", { kind: "commands" });
@@ -187,6 +188,7 @@ const activeSession = () => tabs.activeSession();
  * Clicking it opens the same detail view as ⌘⇧A.
  */
 function updateAgentStatusBar() {
+  showContext(lastContext);
   const items = agents.summaryForActiveTab();
   status.agentsStatus.hidden = items.length === 0;
   status.agentsStatus.replaceChildren(
@@ -245,6 +247,7 @@ const files = new FileBrowser(app.querySelector<HTMLElement>(".workspace")!, () 
 }));
 const agents = new AgentMonitor(() => tabs.sshTabs(), updateAgentStatusBar);
 tabs.observe(agents);
+tmuxBranch = () => agents.activeBranch();
 tabs.observe(new GuardrailPrompt());
 const frequent = new FrequentPanel(app.querySelector<HTMLElement>(".workspace")!, activeSession);
 const activeProfileId = () => tabs.sshTabs().find((x) => x.tab.isActive())?.profileId;
@@ -277,6 +280,12 @@ app.querySelector<HTMLElement>(".statusbar .cwd")!.after(drafts.chips);
 
 const taskPanel = new TaskPanel(agents, activeProfileId);
 frequent.attachTasks(taskPanel);
+const askAi = new AiSuggest({
+  getSession: activeSession,
+  openSettings: () => settings.open(),
+  saveCommand: (cmd) => frequent.saveCommand(cmd),
+});
+frequent.attachAi(askAi);
 if (import.meta.env.DEV) devBag.taskPanel = taskPanel;
 
 const inTerminal = (e: Event) =>
@@ -316,9 +325,19 @@ keys.register({
   run: () => (keys.isOpen ? keys.close() : keys.open(focusTerminal)),
 });
 keys.register({
+  id: "ask-ai",
+  label: t("keybindings.actions.askAi"),
+  run: () => frequent.focusAi(),
+});
+keys.register({
   id: "toggle-draft-editor",
   label: t("keybindings.actions.draftEditor"),
   run: () => drafts.toggle(),
+});
+keys.register({
+  id: "toggle-input-language",
+  label: t("keybindings.actions.inputLanguage"),
+  run: () => void drafts.toggleLanguage(),
 });
 keys.register({
   id: "toggle-file-browser",
@@ -373,8 +392,37 @@ keys.addToggle(
     );
   },
 );
+// The language switch also works while another app is in front (system-wide hotkey).
+const GLOBAL_LANG_KEY = "burrow.globalLanguageKey";
+const globalLangOn = () => {
+  try {
+    return localStorage.getItem(GLOBAL_LANG_KEY) !== "0";
+  } catch {
+    return true;
+  }
+};
+let globalLangApplied: string | undefined;
+function syncGlobalLanguageKey() {
+  const combo = globalLangOn() ? keys.combo("toggle-input-language") : "";
+  if (combo === globalLangApplied) return;
+  globalLangApplied = combo;
+  invoke("global_language_hotkey", { combo }).catch((err) => {
+    globalLangApplied = undefined;
+    showToast(t("keybindings.toggles.globalLanguageFailed", { error: String(err) }));
+  });
+}
+keys.addToggle(t("keybindings.toggles.globalLanguage"), globalLangOn, (on) => {
+  try {
+    localStorage.setItem(GLOBAL_LANG_KEY, on ? "1" : "0");
+  } catch {
+    /* the choice just isn't remembered */
+  }
+  syncGlobalLanguageKey();
+});
 keys.onChange(() => {
+  syncGlobalLanguageKey();
   drafts.setHotkey(keys.label("toggle-draft-editor"));
+  drafts.setLangHotkey(keys.label("toggle-input-language"));
   frequent.setHotkey(keys.label("toggle-frequent-panel"));
 });
 void keys.load();
@@ -437,6 +485,8 @@ async function start() {
   // Before any tab opens, so the very first one is sized correctly and
   // doesn't flash at the default before jumping to the saved size.
   await loadTextSettings();
+  await loadAiSettings();
+  askAi.refresh();
   await loadTheme();
   await loadLocale();
   // Also before the first tab: the side panel's saved open/closed state

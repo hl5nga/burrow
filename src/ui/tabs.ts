@@ -86,12 +86,7 @@ export interface TabEvents {
   onHookEvent(event: HookEvent): void;
   /** The active tab's SSH/Mosh connection changed; undefined for local tabs. */
   onActiveConnection(connection: Connection | undefined): void;
-  /**
-   * About to close the very last tab, which would end the whole app: asks
-   * before anything is torn down. False (or the user cancelling) leaves the
-   * tab exactly as it was.
-   */
-  confirmCloseLastTab(): Promise<boolean>;
+  /** The last tab is gone; the app stays open. */
   onLastTabClosed(): void;
   /**
    * The host can't be reached while reconnecting: the app may bring the
@@ -583,17 +578,7 @@ export class TabManager {
 
   close(tab = this.active) {
     if (!tab || !this.tabs.includes(tab)) return;
-    if (this.tabs.length === 1) {
-      // Closing this one ends the whole app: ask before touching anything,
-      // so a cancel truly leaves the session running, not just the tab UI.
-      void this.closeLast(tab);
-      return;
-    }
     this.remove(tab);
-  }
-
-  private async closeLast(tab: Tab) {
-    if (await this.events.confirmCloseLastTab()) this.remove(tab);
   }
 
   private remove(tab: Tab) {

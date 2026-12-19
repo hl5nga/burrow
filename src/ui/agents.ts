@@ -11,6 +11,7 @@ import {
   type ToolPatterns,
 } from "../terminal/agent-status";
 import type { HookEvent } from "../terminal/hook-events";
+import { modelInfo, type ModelInfo } from "./agent-model";
 import type { StoredCommand } from "./command-validation";
 import type { TabObserver, TabRef } from "./tabs";
 import { t, onLocaleChange } from "../i18n";
@@ -35,6 +36,11 @@ interface Pane {
   command: string;
   active: boolean;
   screen: string;
+  /** Claude Code's model and effort for this window, from its status-line hook. */
+  model?: string | null;
+  effort?: string | null;
+  /** Git branch of the pane's folder. */
+  branch?: string | null;
 }
 
 function paneLabel(pane: Pane): string {
@@ -65,6 +71,8 @@ export interface AssignTarget {
 
 type TmuxPanes = { state: "panes"; panes: Pane[] } | { state: "none" };
 
+/** The tool id (agent-patterns.json) whose windows report a model. */
+const CLAUDE_CODE = "claude-code";
 const SCAN_DEBOUNCE_MS = 300;
 const PANE_POLL_OPEN_MS = 5000;
 const PANE_POLL_CLOSED_MS = 6000;
@@ -453,7 +461,11 @@ export class AgentMonitor implements TabObserver {
    * tmux panes if it's an SSH+tmux connection with agents in them, else its own
    * single Tier 1 agent if it has one, else empty (nothing to show).
    */
-  summaryForActiveTab(): { label: string; state: AgentState | "none" }[] {
+  summaryForActiveTab(): {
+    label: string;
+    state: AgentState | "none";
+    model?: ModelInfo;
+  }[] {
     const ssh = this.sshTabs().find((t) => t.tab.isActive());
     if (ssh) {
       const all = (this.allPanes.get(ssh.profileId) ?? [])
@@ -464,12 +476,33 @@ export class AgentMonitor implements TabObserver {
       if (all.length) {
         return all.map((pane) => {
           const agent = this.panes.get(`${ssh.profileId} ${pane.id}`);
-          return { label: paneLabel(pane), state: agent?.state ?? "none" };
+          return {
+            label: paneLabel(pane),
+            state: agent?.state ?? "none",
+            model: agent ? this.modelOf(agent) : undefined,
+          };
         });
       }
     }
     const agent = [...this.agents.values()].find((a) => a.tab.isActive());
     return agent ? [{ label: this.classifier.label(agent.tool), state: agent.state }] : [];
+  }
+
+  /**
+   * The git branch of the tmux window being looked at in the active SSH tab:
+   * undefined when this tab has no tmux data (the shell hook's value applies),
+   * "" when that window isn't in a repository.
+   */
+  activeBranch(): string | undefined {
+    const ssh = this.sshTabs().find((t) => t.tab.isActive());
+    const all = ssh ? this.allPanes.get(ssh.profileId) : undefined;
+    const pane = all?.find((p) => p.active);
+    return pane ? (pane.branch ?? "") : undefined;
+  }
+
+  /** Model and effort of a Claude Code window (other tools don't report them). */
+  private modelOf(agent: PaneAgent): ModelInfo | undefined {
+    return agent.tool === CLAUDE_CODE ? modelInfo(agent.pane.model, agent.pane.effort) : undefined;
   }
 
   /** An OS notification for something the user should know while Burrow is in the background. */
@@ -504,6 +537,7 @@ export class AgentMonitor implements TabObserver {
     where: string,
     since: number,
     onClick: () => void,
+    model?: ModelInfo,
   ): HTMLElement {
     const row = document.createElement("button");
     row.className = "agent-row";
@@ -515,6 +549,12 @@ export class AgentMonitor implements TabObserver {
     const title = document.createElement("span");
     title.className = "agent-name";
     title.textContent = name;
+    if (model) {
+      const tag = document.createElement("span");
+      tag.className = "agent-model";
+      tag.textContent = model.full;
+      title.append(tag);
+    }
     const sub = document.createElement("span");
     sub.className = "agent-where";
     sub.textContent = where;
@@ -568,8 +608,16 @@ export class AgentMonitor implements TabObserver {
           where,
           p.since,
           () => void this.selectPane(p),
+          this.modelOf(p),
         ),
       );
+    }
+    // Claude Code windows without model data: say how to get it.
+    if (paneAgents.some((p) => p.tool === CLAUDE_CODE && !p.pane.model)) {
+      const hint = document.createElement("div");
+      hint.className = "agents-note";
+      hint.textContent = t("agents.modelHint");
+      rows.push(hint);
     }
     if (rows.length === 0) {
       const empty = document.createElement("div");

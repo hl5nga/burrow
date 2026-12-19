@@ -199,6 +199,33 @@ pub struct ConfigFile {
     /// for the brief window before that happens.
     #[serde(default = "default_locale")]
     pub locale: String,
+    /// AI command suggestions (T35): "claude" or "gemini". The API keys live in
+    /// the Keychain, never here.
+    #[serde(default = "default_ai_provider")]
+    pub ai_provider: String,
+    /// Model names per provider; "" means the built-in default for that provider.
+    pub ai_model_claude: String,
+    pub ai_model_gemini: String,
+    /// Send what is on the terminal screen along with the request.
+    #[serde(default = "default_true")]
+    pub ai_include_screen: bool,
+    /// How many screen rows (scrollback included) at most.
+    #[serde(default = "default_ai_screen_lines")]
+    pub ai_screen_lines: u32,
+    /// The user has read that screen text leaves the Mac for the chosen provider.
+    pub ai_consented: bool,
+}
+
+fn default_ai_provider() -> String {
+    "claude".into()
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_ai_screen_lines() -> u32 {
+    60
 }
 
 fn default_theme() -> String {
@@ -222,6 +249,12 @@ impl Default for ConfigFile {
             line_level: 2,
             theme: default_theme(),
             locale: default_locale(),
+            ai_provider: default_ai_provider(),
+            ai_model_claude: String::new(),
+            ai_model_gemini: String::new(),
+            ai_include_screen: true,
+            ai_screen_lines: default_ai_screen_lines(),
+            ai_consented: false,
         }
     }
 }
@@ -569,6 +602,8 @@ impl Default for KeybindingsFile {
             bind("open-keybindings", "Cmd+/"),
             bind("toggle-file-browser", "Cmd+Shift+E"),
             bind("toggle-draft-editor", "Cmd+Shift+D"),
+            bind("toggle-input-language", "Cmd+Shift+L"),
+            bind("ask-ai", "Cmd+Shift+K"),
         ];
         bindings.extend((1..=9).map(|n| bind(&format!("select-tab-{n}"), &format!("Cmd+{n}"))));
         Self {

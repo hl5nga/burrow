@@ -117,6 +117,11 @@ pub fn vpn_status() -> Vec<VpnService> {
         .and_then(|json| parse_tailscale(&json));
     let known_up =
         services.iter().any(|s| s.connected) || tailscale.as_ref().is_some_and(|t| t.connected);
+    // The Tailscale app also registers itself as a network service, so scutil
+    // already lists it; keep the CLI entry (it knows the account) and drop that one.
+    if tailscale.is_some() {
+        services.retain(|s| !s.name.eq_ignore_ascii_case("tailscale"));
+    }
     services.extend(tailscale);
     // Only a guess, so only when nothing named explains the tunnel.
     if !known_up {

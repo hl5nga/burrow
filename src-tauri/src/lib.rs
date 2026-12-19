@@ -1,3 +1,4 @@
+mod ai;
 mod clip;
 #[cfg(debug_assertions)]
 mod devctl;
@@ -5,6 +6,7 @@ mod events;
 mod files;
 mod guardrails;
 mod hooks;
+mod input_source;
 mod menu;
 mod network;
 mod pty;
@@ -53,11 +55,19 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
         clip::clip_image_save,
         clip::clip_text_write,
         clip::drop_file_prepare,
+        ai::ai_key_saved,
+        ai::ai_key_set,
+        ai::ai_key_clear,
+        ai::ai_complete,
+        input_source::input_source_get,
+        input_source::input_source_toggle,
+        input_source::global_language_hotkey,
         usage::usage_sample,
         secret::ssh_password_saved,
         secret::ssh_password_clear,
         secret::ssh_password_provide,
         usage::usage_install,
+        usage::usage_upgrade_script,
         usage::usage_uninstall,
         events::remote_event_stream,
         events::remote_event_stop,
@@ -110,11 +120,19 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
         clip::clip_image_save,
         clip::clip_text_write,
         clip::drop_file_prepare,
+        ai::ai_key_saved,
+        ai::ai_key_set,
+        ai::ai_key_clear,
+        ai::ai_complete,
+        input_source::input_source_get,
+        input_source::input_source_toggle,
+        input_source::global_language_hotkey,
         usage::usage_sample,
         secret::ssh_password_saved,
         secret::ssh_password_clear,
         secret::ssh_password_provide,
         usage::usage_install,
+        usage::usage_upgrade_script,
         usage::usage_uninstall,
         events::remote_event_stream,
         events::remote_event_stop,
@@ -150,6 +168,7 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_notification::init())
         .manage(pty::PtyState::default())
         .manage(events::EventStreams::default())

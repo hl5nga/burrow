@@ -1,0 +1,270 @@
+/* Ask AI (T35): the box at the top of the Commands panel. */
+.ai-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 10px 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+.ai-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ai-mark {
+  color: var(--amber);
+  font-size: 14px;
+}
+
+.ai-bar .ai-input,
+.settings-dialog .ai-input {
+  flex: 1;
+  min-width: 0;
+  padding: 7px 9px;
+  font-family: var(--mono);
+  font-size: 12.5px;
+  color: var(--text-hi);
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  outline: none;
+}
+
+.ai-bar .ai-input:focus,
+.settings-dialog .ai-input:focus {
+  border-color: color-mix(in srgb, var(--amber) 55%, transparent);
+}
+
+.ai-ask,
+.ai-gear {
+  all: unset;
+  box-sizing: border-box;
+  min-width: 28px;
+  height: 28px;
+  text-align: center;
+  line-height: 26px;
+  font-size: 13px;
+  color: var(--text-hi);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  cursor: default;
+}
+
+.ai-ask:hover:not(:disabled),
+.ai-gear:hover {
+  background: color-mix(in srgb, var(--text-hi) 8%, transparent);
+}
+
+.ai-ask:disabled {
+  opacity: 0.45;
+}
+
+.ai-quick {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ai-explain {
+  all: unset;
+  padding: 3px 9px;
+  font-size: 12px;
+  color: var(--text-hi);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  cursor: default;
+}
+
+.ai-explain:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--text-hi) 8%, transparent);
+}
+
+.ai-explain:disabled {
+  opacity: 0.45;
+}
+
+.ai-provider {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--text-mid);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ai-status {
+  font-size: 12px;
+  color: var(--text-mid);
+}
+
+.ai-status.error {
+  color: var(--status-red, #e5534b);
+  white-space: pre-wrap;
+}
+
+.ai-status.busy::after {
+  content: "…";
+}
+
+.ai-status[hidden],
+.ai-note[hidden],
+.ai-sent[hidden] {
+  display: none;
+}
+
+.ai-note {
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text-hi);
+  white-space: pre-wrap;
+}
+
+.ai-results {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ai-card {
+  padding: 8px 9px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.ai-card.risk-medium {
+  border-color: color-mix(in srgb, var(--amber) 60%, transparent);
+}
+
+.ai-card.risk-high {
+  border-color: var(--status-red, #e5534b);
+}
+
+.ai-card-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 5px;
+}
+
+.ai-card-n {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--amber-fg);
+  background: var(--amber-fill);
+  border-radius: 5px;
+}
+
+.ai-risk {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--amber);
+}
+
+.ai-card.risk-high .ai-risk {
+  color: var(--status-red, #e5534b);
+}
+
+.ai-cmd {
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 12.5px;
+  color: var(--text-hi);
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.ai-explain-text {
+  margin-top: 5px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-mid);
+}
+
+.ai-card-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.ai-act {
+  all: unset;
+  padding: 3px 10px;
+  font-size: 12px;
+  color: var(--text-hi);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  cursor: default;
+}
+
+.ai-act:hover {
+  background: color-mix(in srgb, var(--text-hi) 8%, transparent);
+}
+
+.ai-act.primary {
+  color: var(--amber-fg);
+  background: var(--amber-fill);
+  border-color: var(--amber);
+  font-weight: 600;
+}
+
+.ai-sent {
+  font-size: 12px;
+  color: var(--text-mid);
+}
+
+.ai-sent summary {
+  cursor: default;
+}
+
+.ai-sent pre {
+  max-height: 180px;
+  margin-top: 6px;
+  padding: 6px 8px;
+  overflow: auto;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--text-mid);
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  white-space: pre-wrap;
+}
+
+/* Settings dialog section */
+.ai-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.ai-field .text-row-label {
+  flex: 0 0 110px;
+}
+
+.ai-key-saved {
+  flex: 1;
+  font-size: 12.5px;
+  color: var(--success);
+}
+
+.ai-hint {
+  margin: 0 0 8px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-mid);
+}
+
+.ai-check {
+  display: block;
+  margin-bottom: 8px;
+}

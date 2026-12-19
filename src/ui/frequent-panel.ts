@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { TerminalSession } from "../terminal/session";
+import type { AiSuggest } from "./ai-suggest";
 import { t, onLocaleChange } from "../i18n";
 import { showToast } from "./toast";
 import type { TaskPanel } from "./task-panel";
@@ -86,6 +87,7 @@ export class FrequentPanel {
   private readonly viewTabs = new Map<View, HTMLButtonElement>();
   private head?: HTMLElement;
   private tasks?: TaskPanel;
+  private ai?: AiSuggest;
   private items: Ranked[] = [];
   private savedItems: Saved[] = [];
   private recentItems: Recent[] = [];
@@ -127,7 +129,9 @@ export class FrequentPanel {
     this.element.addEventListener("keydown", (e) => this.onKey(e));
     this.element.append(this.makeResizer());
 
-    this.rail.append(el("span", "rail-icon", "★"), this.railHotkey);
+    const icon = el("span", "rail-icon");
+    icon.append(el("span", "rail-star", "★"), this.railHotkey);
+    this.rail.append(icon);
     this.rail.addEventListener("click", () => this.peek(true, true));
     this.pin.type = "button";
     this.pin.innerHTML =
@@ -158,6 +162,25 @@ export class FrequentPanel {
     this.railHotkey.textContent = label;
     this.railHotkey.hidden = !label;
     this.updatePin();
+  }
+
+  /** Puts "Ask AI" (T35) at the top of the commands view, below the scope tabs. */
+  attachAi(ai: AiSuggest) {
+    this.ai = ai;
+    ai.element.hidden = this.view !== "commands";
+    this.addBar.before(ai.element);
+  }
+
+  /** Opens the panel on the commands view and focuses the AI box. */
+  focusAi() {
+    if (!this.open && !this.peeking) this.peek(true, false);
+    this.setView("commands", false);
+    this.ai?.focus();
+  }
+
+  /** Pins a command for this host (used by the AI suggestions). */
+  saveCommand(command: string): Promise<boolean> {
+    return this.save(command, false);
   }
 
   /** Adds the "Tasks" view next to the commands, with a switch at the top. */
@@ -192,6 +215,7 @@ export class FrequentPanel {
     }
     const commands = view === "commands";
     if (this.head) this.head.hidden = !commands;
+    if (this.ai) this.ai.element.hidden = !commands;
     this.list.hidden = !commands;
     this.foot.hidden = !commands;
     this.addBar.hidden = !commands;
