@@ -72,6 +72,8 @@ export class TaskPanel {
   private filter: TaskFilter = "open";
   private sort: TaskSort = { ...DEFAULT_SORT };
   private expanded: string | null = null;
+  /** "More" in a task's details stays as the user left it across redraws. */
+  private moreOpen = false;
   private saveTimer = 0;
   /** Finished-looking tasks the user hasn't confirmed or dismissed yet. */
   private readonly looksDone = new Set<string>();
@@ -88,6 +90,20 @@ export class TaskPanel {
     this.loadPrefs();
     onLocaleChange(() => this.render());
     agents.addUpdateListener(() => void this.onAgentsUpdate());
+    // A task announces its own completion, with its title, so the monitor's
+    // generic notice stays quiet for that window.
+    agents.completionClaimed = (profileId, paneId) =>
+      this.file.tasks.some((task) => {
+        const last = task.assignments[task.assignments.length - 1];
+        const project = this.file.projects.find((p) => p.id === task.projectId);
+        return (
+          task.status === "doing" &&
+          last?.paneId === paneId &&
+          project?.profileId === profileId &&
+          this.lastState.get(task.id) === "working" &&
+          !this.looksDone.has(task.id)
+        );
+      });
     // Hosts without an open tab aren't polled by the agent monitor; tasks
     // sent there still get followed.
     window.setInterval(() => void this.onAgentsUpdate(), TRACK_MS);
@@ -349,7 +365,7 @@ export class TaskPanel {
     const last = task.assignments[task.assignments.length - 1];
     if (last && task.status === "doing") {
       const state = this.lastState.get(task.id);
-      const dot = el("span", `assign-dot ${state ?? "none"}`, "●");
+      const dot = el("span", `assign-dot state-mark ${state ?? "unknown"}`);
       meta.append(dot, el("span", undefined, t("tasks.assignedTo", { label: last.label })));
     }
     if (meta.childNodes.length) main.append(meta);
@@ -437,12 +453,15 @@ export class TaskPanel {
       field(t("tasks.detailStatus"), status),
       field(t("tasks.detailPriority"), priority),
     );
+    const more = this.moreSection(this.moreOpen || !!task.docPath, (open) => {
+      this.moreOpen = open;
+    });
+    more.append(twoCol, field(t("tasks.detailDoc"), doc));
     form.append(
       field(t("tasks.detailTitle"), title),
       field(t("tasks.detailDescription"), description),
-      twoCol,
       field(t("tasks.detailRole"), role),
-      field(t("tasks.detailDoc"), doc),
+      more,
     );
     if (task.assignments.length) {
       const hist = el("div", "task-history");
@@ -466,6 +485,15 @@ export class TaskPanel {
     remove.addEventListener("click", () => void this.deleteTask(task));
     form.append(remove);
     return form;
+  }
+
+  /** The fields most tasks never touch, folded away until asked for. */
+  private moreSection(open: boolean, onToggle: (open: boolean) => void) {
+    const more = el("details", "task-more");
+    more.open = open;
+    more.append(el("summary", undefined, t("tasks.more")));
+    more.addEventListener("toggle", () => onToggle(more.open));
+    return more;
   }
 
   // ---------- actions ----------
@@ -552,11 +580,14 @@ export class TaskPanel {
       if (hint) wrap.append(el("small", undefined, hint));
       return wrap;
     };
+    // A project that already has its own template shows it.
+    const more = this.moreSection(!!existing?.template, () => {});
+    more.append(field(t("tasks.projectTemplate"), template, t("tasks.templateHint")));
     box.append(
       field(t("tasks.projectName"), name),
       field(t("tasks.projectHost"), host),
       field(t("tasks.projectSession"), session),
-      field(t("tasks.projectTemplate"), template, t("tasks.templateHint")),
+      more,
     );
     const actions = el("div", "dialog-actions");
     const cancel = el("button", "btn ghost", t("tasks.cancel"));

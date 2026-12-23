@@ -141,7 +141,7 @@ export function openAssignDialog(deps: {
           const row = el("button", "assign-target");
           row.type = "button";
           row.classList.toggle("selected", target.paneId === selected?.paneId);
-          const dot = el("span", `assign-dot ${target.state}`, "●");
+          const dot = el("span", `assign-dot state-mark ${target.state}`);
           const name = el("span", "assign-target-name", target.windowName);
           const meta = el(
             "span",

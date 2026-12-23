@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { deferred, settle } from "../test/harness.mjs";
 
 const { AgentMonitor } = await import("./agents.ts");
+const { notify } = await import("./notify-settings.ts");
 
 const tools = JSON.parse(
   readFileSync(new URL("../../src-tauri/src/store/agent-presets.json", import.meta.url), "utf8"),
@@ -89,4 +90,105 @@ test("a host that does not answer holds up no other host", { timeout: 5000 }, as
   hung.resolve(panes());
   await settle();
   assert.equal(m.stateOf("slow", "%1"), "waiting");
+});
+
+const WORKING = "✻ Thinking… (3s · esc to interrupt)";
+const DONE = "Claude Code\n> \n  ? for shortcuts";
+
+/** Three windows of one host, each showing the screen given for it. */
+const windows = (screens: Record<string, string>) => ({
+  state: "panes",
+  panes: Object.entries(screens).map(([name, screen], i) => ({
+    id: `%${i + 1}`,
+    session: "s",
+    window: i + 1,
+    index: 0,
+    windowName: name,
+    command: "claude",
+    active: i === 0,
+    screen,
+  })),
+});
+
+test("the dashboard lists the most urgent first and keeps its rows", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+  let screens = { cpo: WORKING, be: DONE, fe: waiting };
+  const m: any = monitor(["p"], async () => windows(screens));
+  await settle();
+  await poll(m);
+  m.open();
+  const names = () =>
+    m.list.children.filter((c: any) => c.className === "agent-row").map((c: any) => c.children);
+  const title = (row: any) => row[1].children[0].children[0].textContent;
+  assert.deepEqual(names().map(title), ["fe", "be", "cpo"]);
+  const before = [...m.list.children];
+
+  t.mock.timers.tick(1000);
+  assert.deepEqual([...m.list.children], before, "a redraw keeps the elements");
+
+  screens = { cpo: waiting, be: DONE, fe: DONE };
+  await poll(m);
+  assert.deepEqual(names().map(title), ["cpo", "be", "fe"]);
+  const rows = m.list.children.filter((c: any) => c.className === "agent-row");
+  assert.equal(rows[0], before[2], "the row moved, it was not rebuilt");
+  m.close();
+});
+
+test("a finished window is announced once, unless a task or the setting says no", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let screen = DONE;
+  let fail = false;
+  const m: any = monitor(["p"], async () => {
+    if (fail) throw "timeout";
+    return windows({ be: screen });
+  });
+  await settle();
+  const seen = () => globalThis.__notifications.map((n: any) => n.body);
+  await poll(m);
+  assert.deepEqual(seen(), [], "idle when first seen is not news");
+
+  screen = WORKING;
+  await poll(m);
+  screen = "a screen the patterns do not know";
+  await poll(m);
+  screen = DONE;
+  await poll(m);
+  fail = true;
+  await poll(m);
+  fail = false;
+  await poll(m);
+  assert.deepEqual(seen(), ["host1 › s › be"]);
+
+  for (const [claimed, agentDone] of [
+    [true, true],
+    [false, false],
+  ]) {
+    m.completionClaimed = () => claimed;
+    notify.agentDone = agentDone;
+    screen = WORKING;
+    await poll(m);
+    screen = DONE;
+    await poll(m);
+  }
+  notify.agentDone = true;
+  assert.equal(seen().length, 1);
+});
+
+test("a tab's agent is announced only if it still reads done a moment later", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const m: any = monitor([], async () => windows({}));
+  await settle();
+  const local = tab(2); // not the tab being looked at
+  m.setTab(local, "claude-code", "working");
+  m.setTab(local, "claude-code", "done"); // a frame caught halfway
+  t.mock.timers.tick(1000);
+  m.setTab(local, "claude-code", "working");
+  t.mock.timers.tick(5000);
+  await settle();
+  assert.equal(globalThis.__notifications.length, 0);
+
+  m.setTab(local, "claude-code", "done");
+  t.mock.timers.tick(3000);
+  await settle();
+  assert.equal(globalThis.__notifications.length, 1);
 });

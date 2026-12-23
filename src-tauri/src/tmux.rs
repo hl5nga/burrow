@@ -441,6 +441,165 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Runs the real script against a throwaway tmux server: branches are read
+    /// from .git/HEAD, Hangul survives without a locale, and a pane that can't
+    /// be captured in the single tmux call does not cost the other screens.
+    #[test]
+    fn script_reports_branches_models_and_screens() {
+        use std::os::unix::fs::PermissionsExt;
+        use std::process::Command;
+        let found = Command::new("sh")
+            .args(["-c", "command -v tmux && command -v git"])
+            .output();
+        let Ok(found) = found.map(|o| String::from_utf8_lossy(&o.stdout).into_owned()) else {
+            return;
+        };
+        let Some((tmux, _git)) = found.trim().split_once('\n') else {
+            return; // without tmux and git there is nothing to test against
+        };
+        let root = std::env::temp_dir().join(format!("burrow-tmux-panes-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let repo = root.join("한글 repo");
+        let (sub, plain) = (repo.join("sub"), root.join("plain"));
+        let (tree, detached) = (root.join("tree"), root.join("detached"));
+        for dir in [
+            &sub,
+            &plain,
+            &root.join("tmux"),
+            &root.join(".burrow/panes"),
+        ] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        let git = |dir: &std::path::Path, args: &[&str]| {
+            let out = Command::new("git")
+                .arg("-C")
+                .arg(dir)
+                .args([
+                    "-c",
+                    "user.name=t",
+                    "-c",
+                    "user.email=t@t",
+                    "-c",
+                    "commit.gpgsign=false",
+                ])
+                .args(args)
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            String::from_utf8_lossy(&out.stdout).trim().to_string()
+        };
+        git(&repo, &["init", "-q", "-b", "main"]);
+        git(&repo, &["commit", "-q", "--allow-empty", "-m", "a"]);
+        git(
+            &repo,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                "feat/tree",
+                tree.to_str().unwrap(),
+            ],
+        );
+        git(
+            &repo,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "--detach",
+                detached.to_str().unwrap(),
+            ],
+        );
+        let commit = git(&repo, &["rev-parse", "HEAD"]);
+
+        let run = |args: &[&str]| {
+            let out = Command::new(tmux)
+                .args(args)
+                .env("TMUX_TMPDIR", root.join("tmux"))
+                .output()
+                .unwrap();
+            String::from_utf8_lossy(&out.stdout).trim().to_string()
+        };
+        run(&[
+            "-f",
+            "/dev/null",
+            "new-session",
+            "-d",
+            "-s",
+            "s",
+            "-n",
+            "백엔드",
+            "-c",
+            sub.to_str().unwrap(),
+            "echo 첫째; exec cat",
+        ]);
+        for dir in [&tree, &detached, &plain] {
+            run(&["new-window", "-d", "-c", dir.to_str().unwrap(), "exec cat"]);
+        }
+        let ids: Vec<String> = run(&["list-panes", "-a", "-F", "#{pane_id}"])
+            .lines()
+            .map(Into::into)
+            .collect();
+        std::fs::write(
+            root.join(format!(".burrow/panes/{}.json", &ids[0][1..])),
+            "{\"model\":{\"display_name\":\"Opus\"},\n\"effort\":\"high\"}\n",
+        )
+        .unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(500));
+
+        // A tmux that fails the combined call, as when a pane has just closed.
+        let shim = root.join("shim");
+        std::fs::create_dir_all(&shim).unwrap();
+        std::fs::write(
+            shim.join("tmux"),
+            format!("#!/bin/sh\nfor a; do [ \"$a\" = display-message ] && exit 1; done\nexec {tmux} \"$@\"\n"),
+        )
+        .unwrap();
+        std::fs::set_permissions(shim.join("tmux"), std::fs::Permissions::from_mode(0o755))
+            .unwrap();
+        let bin = std::path::Path::new(tmux)
+            .parent()
+            .unwrap()
+            .display()
+            .to_string();
+
+        for path in [
+            format!("{bin}:/usr/bin:/bin"),
+            format!("{}:/usr/bin:/bin", shim.display()),
+        ] {
+            let out = Command::new("sh")
+                .args(["-c", SCRIPT])
+                .env_clear()
+                .env("PATH", &path)
+                .env("HOME", &root)
+                .env("TMUX_TMPDIR", root.join("tmux"))
+                .output()
+                .unwrap();
+            let text = String::from_utf8_lossy(&out.stdout);
+            let TmuxPanes::Panes { panes } = parse(&text) else {
+                panic!("no panes: {text}")
+            };
+            let branches: Vec<Option<&str>> = panes.iter().map(|p| p.branch.as_deref()).collect();
+            assert_eq!(
+                branches,
+                [Some("main"), Some("feat/tree"), Some(&commit[..7]), None],
+                "{path}: {text}"
+            );
+            assert_eq!(panes[0].window_name, "백엔드", "{path}");
+            assert_eq!(panes[0].screen, "첫째", "{path}");
+            assert_eq!(panes[0].model.as_deref(), Some("Opus"), "{path}");
+            assert_eq!(panes[0].effort.as_deref(), Some("high"), "{path}");
+        }
+        run(&["kill-server"]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     #[test]
     fn base64_matches_the_standard_vectors() {
         assert_eq!(base64(b""), "");

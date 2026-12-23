@@ -214,6 +214,10 @@ pub struct ConfigFile {
     pub ai_screen_lines: u32,
     /// The user has read that screen text leaves the Mac for the chosen provider.
     pub ai_consented: bool,
+    /// OS notification when any agent finishes (approval requests and task
+    /// completions are always announced).
+    #[serde(default = "default_true")]
+    pub notify_agent_done: bool,
 }
 
 fn default_ai_provider() -> String {
@@ -255,6 +259,7 @@ impl Default for ConfigFile {
             ai_include_screen: true,
             ai_screen_lines: default_ai_screen_lines(),
             ai_consented: false,
+            notify_agent_done: true,
         }
     }
 }

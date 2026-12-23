@@ -16,6 +16,7 @@ import {
   type Provider,
 } from "./ai-settings";
 import { showToast } from "./toast";
+import { notify, saveNotifySettings } from "./notify-settings";
 import {
   current as text,
   DEFAULT_TEXT_SETTINGS,
@@ -115,6 +116,7 @@ export class SettingsPanel {
       this.languageSection(),
       this.themeSection(),
       this.textSection(),
+      this.notifySection(),
       this.aiSection(),
       this.footer(),
     );
@@ -198,6 +200,23 @@ export class SettingsPanel {
       text.lineLevel === DEFAULT_TEXT_SETTINGS.lineLevel;
     reset.addEventListener("click", () => void this.setText({ ...DEFAULT_TEXT_SETTINGS }));
     return this.section(t("textChip.head"), fontRow, lineRow, reset);
+  }
+
+  private notifySection(): HTMLElement {
+    const row = el("label", "check ai-check");
+    const done = el("input");
+    done.type = "checkbox";
+    done.checked = notify.agentDone;
+    done.addEventListener("change", async () => {
+      await saveNotifySettings(done.checked);
+      this.render();
+    });
+    row.append(done, document.createTextNode(` ${t("settings.notifyAgentDone")}`));
+    return this.section(
+      t("settings.notifyHead"),
+      row,
+      el("p", "ai-hint", t("settings.notifyHint")),
+    );
   }
 
   private aiSection(): HTMLElement {

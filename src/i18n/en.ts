@@ -284,6 +284,7 @@ const en: Loose<typeof ko> = {
     date: { created: "Created", completed: "Done", updated: "Updated" },
     empty: "No tasks yet. Type a title above to add one.",
     emptyFiltered: "Nothing left to do.",
+    more: "More",
     detailTitle: "Title",
     detailDescription: "Details (Markdown)",
     detailRole: "Role (be, fe, qa …)",
@@ -338,6 +339,10 @@ const en: Loose<typeof ko> = {
     defaultTemplateDoc: "Read {doc} and work on: {title}",
   },
   settings: {
+    notifyHead: "Notifications",
+    notifyAgentDone: "Notify me when an agent finishes",
+    notifyHint:
+      "Not sent while you are looking at that tab. Approval requests and finished tasks you assigned are announced either way.",
     title: "Settings",
     close: "Done",
   },
@@ -694,6 +699,8 @@ const en: Loose<typeof ko> = {
     elapsedMinutes: "{{m}}m",
     elapsedHoursMinutes: "{{h}}h {{m}}m",
     countSuffix: " ({{count}})",
+    goToWindow: "Go to window {{name}}",
+    notifyDoneTitle: "{{tool}} · finished",
     notifyWaitingTitle: "{{tool}} · awaiting approval",
     visiblePaneSuffix: " · visible pane",
     stale: "Last known state (checking the connection)",

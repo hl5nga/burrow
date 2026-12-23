@@ -1,0 +1,72 @@
+/* One look per agent state, in every place it shows: a color and a shape.
+   Only "waiting" is filled, so it is the one that stands out. */
+.state-mark {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  font-family: var(--ui);
+  font-size: 13px;
+  font-weight: 800;
+  line-height: 1;
+  color: var(--status-gray);
+}
+
+.state-mark::before {
+  content: "";
+}
+
+.state-mark.working::before,
+.state-mark.unknown::before,
+.state-mark.none::before {
+  box-sizing: border-box;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+}
+
+.state-mark.working::before {
+  background: var(--status-green);
+}
+
+.state-mark.working {
+  animation: agent-pulse 1.4s ease-in-out infinite;
+}
+
+.state-mark.waiting {
+  color: #0a0b0d;
+  background: var(--status-orange);
+  border-radius: 4px;
+}
+
+.state-mark.waiting::before {
+  content: "!";
+}
+
+.state-mark.done {
+  color: var(--status-blue);
+}
+
+.state-mark.done::before {
+  content: "✓";
+}
+
+.state-mark.error {
+  font-size: 17px;
+  color: var(--status-red);
+}
+
+.state-mark.error::before {
+  content: "×";
+}
+
+.state-mark.unknown::before {
+  background: var(--status-gray);
+}
+
+/* A plain shell: no agent in this window. */
+.state-mark.none::before {
+  border: 2px solid var(--status-gray);
+}

@@ -40,6 +40,7 @@ import "./styles/launcher.css";
 import "./styles/files.css";
 import "highlight.js/styles/github-dark.css";
 import "./styles/agents.css";
+import "./styles/state.css";
 import type { StoredCommand } from "./ui/command-validation";
 import "./styles/palette.css";
 import "./styles/frequent-panel.css";
@@ -51,7 +52,8 @@ import "./styles/blocks.css";
 import "./styles/hud.css";
 import { showStoreRecoveries } from "./ui/toast";
 import { patchConfig } from "./ui/config";
-import { countByState } from "./ui/statusbar-summary";
+import { AgentBar } from "./ui/agent-bar";
+import { loadNotifySettings } from "./ui/notify-settings";
 
 const app = document.querySelector<HTMLElement>("#app")!;
 
@@ -70,7 +72,7 @@ app.innerHTML = `
     <div class="seg cwd"></div>
     <div class="seg branch" hidden><span class="ico">⎇</span> <span class="branch-name"></span></div>
     <div class="seg transport" hidden></div>
-    <button type="button" class="seg agents-status" hidden></button>
+    <div class="seg agents-status" hidden></div>
   </footer>
 `;
 
@@ -82,7 +84,7 @@ const status = {
   branch: app.querySelector<HTMLElement>(".statusbar .branch")!,
   branchName: app.querySelector<HTMLElement>(".statusbar .branch-name")!,
   transport: app.querySelector<HTMLElement>(".statusbar .transport")!,
-  agentsStatus: app.querySelector<HTMLButtonElement>(".statusbar .agents-status")!,
+  agentsStatus: app.querySelector<HTMLElement>(".statusbar .agents-status")!,
 };
 
 function connectionStateLabel(state: Connection["state"]): string {
@@ -104,9 +106,6 @@ function connectionStateLabel(state: Connection["state"]): string {
 // fresh event from the tab manager.
 let lastConnection: Connection | undefined;
 let lastContext: SessionContext | undefined;
-let agentItems: ReturnType<AgentMonitor["summaryForActiveTab"]> = [];
-/** Order of the per-state counts when the chips don't fit. */
-const SUMMARY_ORDER = ["waiting", "error", "working", "done", "unknown", "none"] as const;
 
 function showConnection(connection: Connection | undefined) {
   lastConnection = connection;
@@ -192,52 +191,28 @@ const activeSession = () => tabs.activeSession();
 /**
  * A persistent, always-visible summary in the status bar: each agent Burrow
  * currently tracks for the active tab (every tmux pane if it's an SSH+tmux
- * connection, or the tab's own single agent otherwise), name + colored dot.
- * Clicking it opens the same detail view as ⌘⇧A.
+ * connection, or the tab's own single agent otherwise). A chip goes to that
+ * window; ⋯ opens the same detail view as ⌘⇧A.
  */
+const agentBar = new AgentBar(
+  status.agentsStatus,
+  (pane) => {
+    void agents.goTo(pane);
+    activeSession()?.focus();
+  },
+  () => agents.toggle(),
+);
+
 function updateAgentStatusBar() {
   showContext(lastContext);
-  const items = agents.summaryForActiveTab();
-  status.agentsStatus.hidden = items.length === 0;
-  agentItems = items;
-  fitStatusbar();
+  agentBar.update(agents.summaryForActiveTab());
 }
-
-function agentChip(state: string, text: string, title: string, stale?: boolean) {
-  const chip = document.createElement("span");
-  chip.className = `agent-chip ${state}${stale ? " stale" : ""}`;
-  if (title) chip.title = title;
-  const dot = document.createElement("span");
-  dot.className = "agent-chip-dot";
-  dot.textContent = "●";
-  chip.append(dot, document.createTextNode(text));
-  return chip;
-}
-
-/** One chip per agent while they fit, otherwise a count per state. */
-function fitStatusbar() {
-  status.agentsStatus.replaceChildren(
-    ...agentItems.map(({ label, state, stale }) =>
-      agentChip(state, label, stale ? t("agents.stale") : "", stale),
-    ),
-  );
-  const bar = status.agentsStatus.parentElement!;
-  if (bar.scrollWidth <= bar.clientWidth) return;
-  const stale = agentItems.some((i) => i.stale);
-  status.agentsStatus.replaceChildren(
-    ...countByState(agentItems, SUMMARY_ORDER).map(({ state, count, labels }) =>
-      agentChip(state, String(count), labels.join(", "), stale),
-    ),
-  );
-}
-new ResizeObserver(() => fitStatusbar()).observe(status.agentsStatus.parentElement!);
-status.agentsStatus.addEventListener("click", () => agents.toggle());
-status.agentsStatus.title = t("statusbar.agentsDashboard");
+new ResizeObserver(() => agentBar.fit()).observe(status.agentsStatus.parentElement!);
 // Never unsubscribed: main.ts's status bar lives for the app's lifetime.
 onLocaleChange(() => {
-  status.agentsStatus.title = t("statusbar.agentsDashboard");
   showContext(lastContext);
   showConnection(lastConnection);
+  agentBar.fit();
 });
 // Dev builds: lets scripts/devctl read terminal state (e.g. `devctl screen`).
 const devBag: Record<string, unknown> = { tabs };
@@ -482,6 +457,9 @@ async function start() {
   askAi.refresh();
   await loadTheme();
   await loadLocale();
+  await loadNotifySettings();
+  // Finished tasks are announced even if the Tasks tab is never opened.
+  void taskPanel.load();
   // Also before the first tab: the side panel's saved open/closed state
   // changes the terminal's width, and a tab that starts at one width and
   // jumps to another a moment later leaves remote apps (Claude Code's input

@@ -1,3 +1,4 @@
+import type { AgentItem } from "./agent-bar";
 import { FailureCounter } from "./failure-counter";
 import { invoke } from "@tauri-apps/api/core";
 import {
@@ -13,6 +14,7 @@ import {
 } from "../terminal/agent-status";
 import type { HookEvent } from "../terminal/hook-events";
 import { modelInfo, type ModelInfo } from "./agent-model";
+import { notify } from "./notify-settings";
 import type { StoredCommand } from "./command-validation";
 import type { TabObserver, TabRef } from "./tabs";
 import { t, onLocaleChange } from "../i18n";
@@ -25,6 +27,8 @@ interface TabAgent {
   since: number;
   /** The tool's process ended (shell prompt came back); scans no longer apply. */
   exited: boolean;
+  /** It worked since it last finished, so the next "done" is news. */
+  ran: boolean;
 }
 
 interface Pane {
@@ -55,6 +59,28 @@ interface PaneAgent {
   tool: string;
   state: AgentState;
   since: number;
+  ran: boolean;
+}
+
+/** One line of the dashboard. */
+interface Row {
+  key: string;
+  state: AgentState;
+  name: string;
+  where: string;
+  since: number;
+  model?: ModelInfo;
+  open: () => void;
+}
+
+/** A dashboard line's elements, kept so a redraw changes only what differs. */
+interface RowView {
+  element: HTMLButtonElement;
+  badge: HTMLElement;
+  name: HTMLElement;
+  model: HTMLElement;
+  where: HTMLElement;
+  time: HTMLElement;
 }
 
 /** A tmux pane a task can be sent to, with what is known about it right now. */
@@ -79,6 +105,11 @@ const PANE_POLL_OPEN_MS = 5000;
 const PANE_POLL_CLOSED_MS = 6000;
 /** Failed polls in a row before a host's last seen windows are dropped. */
 const PANE_POLL_GIVE_UP = 5;
+/** A tab's screen must still read "done" after this long to count: the screen
+ * is scanned while it is being drawn. */
+const DONE_CONFIRM_MS = 3000;
+/** Most urgent first. */
+const DASHBOARD_ORDER: AgentState[] = ["waiting", "error", "done", "working", "unknown"];
 
 function stateText(state: AgentState): string {
   return t(`agents.state.${state}`);
@@ -86,6 +117,19 @@ function stateText(state: AgentState): string {
 
 /** Which state a tab badge shows when several agents share a tab. */
 const URGENCY: AgentState[] = ["waiting", "error", "working", "done", "unknown"];
+
+/** Records work, and says whether this state ends it. */
+function finished(agent: { ran: boolean }, state: AgentState): boolean {
+  if (state === "working") agent.ran = true;
+  if (state !== "done" || !agent.ran) return false;
+  agent.ran = false;
+  return true;
+}
+
+/** Writes only a changed text, so nothing is rebuilt under the user. */
+function setText(node: HTMLElement, text: string) {
+  if (node.textContent !== text) node.textContent = text;
+}
 
 function elapsed(since: number): string {
   const s = Math.floor((Date.now() - since) / 1000);
@@ -124,6 +168,11 @@ export class AgentMonitor implements TabObserver {
   private tick = 0;
   private pollTimer = 0;
   private readonly updateListeners: (() => void)[] = [];
+  private readonly rows = new Map<string, RowView>();
+  private readonly modelHint = document.createElement("div");
+  private readonly empty = document.createElement("div");
+  /** True when something else reports this pane's completion (a task does). */
+  completionClaimed: (profileId: string, paneId: string) => boolean = () => false;
 
   constructor(
     private readonly sshTabs: () => { profileId: string; tab: TabRef }[],
@@ -140,6 +189,8 @@ export class AgentMonitor implements TabObserver {
     this.closeHint.className = "kbd";
     head.append(this.titleText, this.closeHint);
     this.note.className = "agents-note";
+    this.modelHint.className = "agents-note";
+    this.empty.className = "agents-empty";
     box.append(head, this.list, this.note);
     this.overlay.append(box);
     this.overlay.addEventListener("mousedown", (e) => {
@@ -279,7 +330,7 @@ export class AgentMonitor implements TabObserver {
     let agent = this.agents.get(tab.id);
     const before = agent?.state;
     if (!agent || agent.tool !== tool) {
-      agent = { tab, tool, state, since: Date.now(), exited: false };
+      agent = { tab, tool, state, since: Date.now(), exited: false, ran: false };
       this.agents.set(tab.id, agent);
     } else if (state !== agent.state) {
       agent.state = state;
@@ -287,12 +338,25 @@ export class AgentMonitor implements TabObserver {
     }
     if (state === "working" && agent.exited) agent.exited = false;
     if (before === state) return;
+    const done = finished(agent, state);
     // A tab attached to tmux shows one of the panes Tier 2 already reports.
     if (state === "waiting" && !this.hasPanes(tab)) {
-      void this.notify(this.classifier.label(tool), tab.label(), tab);
+      void this.notify("agents.notifyWaitingTitle", tool, tab.label(), () => tab.isActive());
     }
+    if (done) this.announceTabDone(agent);
     this.updateBadges();
     if (this.isOpen) this.render();
+  }
+
+  private announceTabDone(agent: TabAgent) {
+    const { tab, tool, since } = agent;
+    window.setTimeout(() => {
+      // Still the same "done": not a frame caught halfway, nor a closed tab.
+      if (this.agents.get(tab.id) !== agent) return;
+      if (agent.state !== "done" || agent.since !== since) return;
+      if (!notify.agentDone || this.hasPanes(tab)) return;
+      void this.notify("agents.notifyDoneTitle", tool, tab.label(), () => tab.isActive());
+    }, DONE_CONFIRM_MS);
   }
 
   // ---------- Tier 2: remote tmux panes ----------
@@ -387,16 +451,29 @@ export class AgentMonitor implements TabObserver {
       const state = this.classifier.classify(tool, screen);
       const old = this.panes.get(key);
       const changed = !old || old.state !== state || old.tool !== tool;
-      this.panes.set(key, {
+      const agent: PaneAgent = {
         profileId,
         pane,
         tool,
         state,
         since: changed ? Date.now() : old.since,
-      });
+        ran: old?.tool === tool && old.ran,
+      };
+      this.panes.set(key, agent);
+      const done = finished(agent, state);
+      const where = `${tabs[0]?.label() ?? ""} › ${pane.session} › ${paneLabel(pane)}`;
       if (changed && state === "waiting") {
-        const where = `${tabs[0]?.label() ?? ""} › ${pane.session} › ${paneLabel(pane)}`;
-        void this.notify(this.classifier.label(tool), where);
+        void this.notify("agents.notifyWaitingTitle", tool, where, () => this.isOpen);
+      }
+      if (done && notify.agentDone && !this.completionClaimed(profileId, pane.id)) {
+        void this.notify(
+          "agents.notifyDoneTitle",
+          tool,
+          where,
+          () =>
+            this.isOpen ||
+            this.sshTabs().some((t) => t.profileId === profileId && t.tab.isActive()),
+        );
       }
     }
     for (const [key, agent] of this.panes) {
@@ -409,13 +486,14 @@ export class AgentMonitor implements TabObserver {
     return !!profile && [...this.panes.values()].some((p) => p.profileId === profile);
   }
 
-  private async selectPane(agent: PaneAgent) {
+  /** Shows a tmux window in the profile's tab, the active one if it has it. */
+  async goTo({ profileId, paneId }: { profileId: string; paneId: string }) {
     const tab =
-      this.sshTabs().find((t) => t.profileId === agent.profileId && t.tab.isActive()) ??
-      this.sshTabs().find((t) => t.profileId === agent.profileId);
+      this.sshTabs().find((t) => t.profileId === profileId && t.tab.isActive()) ??
+      this.sshTabs().find((t) => t.profileId === profileId);
     tab?.tab.select();
     try {
-      await invoke("tmux_select_pane", { profileId: agent.profileId, paneId: agent.pane.id });
+      await invoke("tmux_select_pane", { profileId, paneId });
     } catch {
       // The pane may have closed since the last poll.
     }
@@ -498,13 +576,7 @@ export class AgentMonitor implements TabObserver {
    * tmux panes if it's an SSH+tmux connection with agents in them, else its own
    * single Tier 1 agent if it has one, else empty (nothing to show).
    */
-  summaryForActiveTab(): {
-    label: string;
-    state: AgentState | "none";
-    model?: ModelInfo;
-    /** The host missed its last poll; this is what it showed before. */
-    stale?: boolean;
-  }[] {
+  summaryForActiveTab(): AgentItem[] {
     const ssh = this.sshTabs().find((t) => t.tab.isActive());
     if (ssh) {
       const all = (this.allPanes.get(ssh.profileId) ?? [])
@@ -518,8 +590,8 @@ export class AgentMonitor implements TabObserver {
           return {
             label: paneLabel(pane),
             state: agent?.state ?? "none",
-            model: agent ? this.modelOf(agent) : undefined,
             stale: this.failures.stale(ssh.profileId),
+            pane: { profileId: ssh.profileId, paneId: pane.id },
           };
         });
       }
@@ -558,114 +630,143 @@ export class AgentMonitor implements TabObserver {
   }
 
   /** Only when the user can't already see it: another tab, or Burrow in the background. */
-  private async notify(tool: string, where: string, tab?: TabRef) {
-    // A tab agent is in view when its tab is; a pane agent when the dashboard is open.
-    if (document.hasFocus() && (tab ? tab.isActive() : this.isOpen)) return;
+  private async notify(title: string, tool: string, where: string, inView: () => boolean) {
+    if (document.hasFocus() && inView()) return;
     try {
       let granted = await isPermissionGranted();
       if (!granted) granted = (await requestPermission()) === "granted";
       if (granted)
-        sendNotification({ title: t("agents.notifyWaitingTitle", { tool }), body: where });
+        sendNotification({ title: t(title, { tool: this.classifier.label(tool) }), body: where });
     } catch {
       // Notifications unavailable; the tab badge still shows it.
     }
   }
 
-  private row(
-    state: AgentState,
-    name: string,
-    where: string,
-    since: number,
-    onClick: () => void,
-    model?: ModelInfo,
-  ): HTMLElement {
-    const row = document.createElement("button");
-    row.className = "agent-row";
-    const badge = document.createElement("span");
-    badge.className = `agent-state ${state}`;
-    badge.textContent = stateText(state);
-    const main = document.createElement("span");
-    main.className = "agent-main";
-    const title = document.createElement("span");
-    title.className = "agent-name";
-    title.textContent = name;
-    if (model) {
-      const tag = document.createElement("span");
-      tag.className = "agent-model";
-      tag.textContent = model.full;
-      title.append(tag);
-    }
-    const sub = document.createElement("span");
-    sub.className = "agent-where";
-    sub.textContent = where;
-    main.append(title, sub);
-    const time = document.createElement("span");
-    time.className = "agent-time";
-    time.textContent = elapsed(since);
-    row.append(badge, main, time);
-    row.addEventListener("click", () => {
-      this.hide();
-      onClick();
-    });
-    return row;
-  }
-
-  private render() {
-    const rows: HTMLElement[] = [];
-    const ssh = this.sshTabs();
-    const shownProfiles = new Set<string>();
-    for (const a of [...this.agents.values()].sort((x, y) => x.tab.id - y.tab.id)) {
+  /** Every agent, the one that needs the user first. */
+  private dashboardRows(): Row[] {
+    const tabRows: Row[] = [...this.agents.values()]
       // Tabs attached to tmux are covered, pane by pane, below.
-      if (this.hasPanes(a.tab)) continue;
-      rows.push(
-        this.row(a.state, this.classifier.label(a.tool), a.tab.label(), a.since, () =>
-          a.tab.select(),
-        ),
-      );
-    }
-    const paneAgents = [...this.panes.values()].sort(
+      .filter((a) => !this.hasPanes(a.tab))
+      .sort((x, y) => x.tab.id - y.tab.id)
+      .map((a) => ({
+        key: `tab ${a.tab.id}`,
+        state: a.state,
+        name: a.tab.label(),
+        where: this.classifier.label(a.tool),
+        since: a.since,
+        open: () => a.tab.select(),
+      }));
+    const panes = [...this.panes.values()].sort(
       (x, y) =>
         x.profileId.localeCompare(y.profileId) ||
         x.pane.session.localeCompare(y.pane.session) ||
         x.pane.window - y.pane.window ||
         x.pane.index - y.pane.index,
     );
-    for (const p of paneAgents) {
-      if (!shownProfiles.has(p.profileId)) {
-        shownProfiles.add(p.profileId);
-        const head = document.createElement("div");
-        head.className = "agents-host";
-        head.textContent =
-          ssh.find((entry) => entry.profileId === p.profileId)?.tab.label() ??
-          t("tabs.remoteLabel");
-        rows.push(head);
-      }
-      const stale = this.failures.stale(p.profileId) ? t("agents.staleSuffix") : "";
-      const where = `${p.pane.session} › ${paneLabel(p.pane)}${p.pane.active ? t("agents.visiblePaneSuffix") : ""}${stale}`;
-      rows.push(
-        this.row(
-          p.state,
-          this.classifier.label(p.tool),
-          where,
-          p.since,
-          () => void this.selectPane(p),
-          this.modelOf(p),
-        ),
+    const ssh = this.sshTabs();
+    const paneRows: Row[] = panes.map((p) => {
+      const host =
+        ssh.find((entry) => entry.profileId === p.profileId)?.tab.label() ?? t("tabs.remoteLabel");
+      // Split windows: the name alone would not tell the panes apart.
+      const split = panes.some(
+        (o) =>
+          o !== p &&
+          o.profileId === p.profileId &&
+          o.pane.session === p.pane.session &&
+          o.pane.window === p.pane.window,
       );
-    }
+      const suffix = `${split ? ` · pane ${p.pane.index}` : ""}${
+        p.pane.active ? t("agents.visiblePaneSuffix") : ""
+      }${this.failures.stale(p.profileId) ? t("agents.staleSuffix") : ""}`;
+      return {
+        key: `pane ${p.profileId} ${p.pane.id}`,
+        state: p.state,
+        name: paneLabel(p.pane),
+        where: `${host} › ${p.pane.session} · ${this.classifier.label(p.tool)}${suffix}`,
+        since: p.since,
+        model: this.modelOf(p),
+        open: () => void this.goTo({ profileId: p.profileId, paneId: p.pane.id }),
+      };
+    });
+    // Stable within a state: rows of one state keep their place.
+    return [...tabRows, ...paneRows].sort(
+      (x, y) => DASHBOARD_ORDER.indexOf(x.state) - DASHBOARD_ORDER.indexOf(y.state),
+    );
+  }
+
+  private newRow(): RowView {
+    const element = document.createElement("button");
+    element.className = "agent-row";
+    const badge = document.createElement("span");
+    const main = document.createElement("span");
+    main.className = "agent-main";
+    const title = document.createElement("span");
+    title.className = "agent-name";
+    const name = document.createElement("span");
+    const model = document.createElement("span");
+    model.className = "agent-model";
+    title.append(name, model);
+    const where = document.createElement("span");
+    where.className = "agent-where";
+    main.append(title, where);
+    const time = document.createElement("span");
+    time.className = "agent-time";
+    element.append(badge, main, time);
+    return { element, badge, name, model, where, time };
+  }
+
+  private fillRow(view: RowView, row: Row) {
+    const badge = `agent-state ${row.state}`;
+    if (view.badge.className !== badge) view.badge.className = badge;
+    setText(view.badge, stateText(row.state));
+    setText(view.name, row.name);
+    view.model.hidden = !row.model;
+    setText(view.model, row.model?.full ?? "");
+    setText(view.where, row.where);
+    setText(view.time, elapsed(row.since));
+    view.element.onclick = () => {
+      this.hide();
+      row.open();
+    };
+  }
+
+  /**
+   * Updates the rows in place. It runs every second while open, and rebuilding
+   * them would drop the keyboard focus, after which Esc no longer arrives.
+   */
+  private render() {
+    const focused = document.activeElement as HTMLElement | null;
+    const hadFocus = !!focused && focused !== this.overlay && this.overlay.contains(focused);
+
+    const rows = this.dashboardRows();
+    const nodes: HTMLElement[] = rows.map((row) => {
+      let view = this.rows.get(row.key);
+      if (!view) this.rows.set(row.key, (view = this.newRow()));
+      this.fillRow(view, row);
+      return view.element;
+    });
+    const keys = new Set(rows.map((row) => row.key));
+    for (const key of this.rows.keys()) if (!keys.has(key)) this.rows.delete(key);
+
     // Claude Code windows without model data: say how to get it.
-    if (paneAgents.some((p) => p.tool === CLAUDE_CODE && !p.pane.model)) {
-      const hint = document.createElement("div");
-      hint.className = "agents-note";
-      hint.textContent = t("agents.modelHint");
-      rows.push(hint);
+    if ([...this.panes.values()].some((p) => p.tool === CLAUDE_CODE && !p.pane.model)) {
+      setText(this.modelHint, t("agents.modelHint"));
+      nodes.push(this.modelHint);
     }
-    if (rows.length === 0) {
-      const empty = document.createElement("div");
-      empty.className = "agents-empty";
-      empty.textContent = t("agents.emptyDashboard");
-      rows.push(empty);
+    if (nodes.length === 0) {
+      setText(this.empty, t("agents.emptyDashboard"));
+      nodes.push(this.empty);
     }
-    this.list.replaceChildren(...rows);
+    nodes.forEach((node, i) => {
+      if (this.list.children[i] !== node) {
+        this.list.insertBefore(node, this.list.children[i] ?? null);
+      }
+    });
+    while (this.list.children.length > nodes.length) this.list.lastElementChild!.remove();
+
+    // Moving a row takes the focus off it.
+    if (hadFocus && document.activeElement !== focused) {
+      (nodes.includes(focused) ? focused : this.overlay).focus();
+    }
   }
 }

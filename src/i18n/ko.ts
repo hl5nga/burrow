@@ -275,6 +275,7 @@ export default {
     date: { created: "생성", completed: "완료", updated: "수정" },
     empty: "작업이 없습니다. 위에서 제목을 입력해 추가하세요.",
     emptyFiltered: "진행할 작업이 없습니다.",
+    more: "더 보기",
     detailTitle: "제목",
     detailDescription: "상세 설명 (마크다운)",
     detailRole: "담당 역할 (be, fe, qa …)",
@@ -321,6 +322,10 @@ export default {
     defaultTemplateDoc: "{doc} 문서를 읽고 진행해줘: {title}",
   },
   settings: {
+    notifyHead: "알림",
+    notifyAgentDone: "에이전트가 작업을 마치면 알리기",
+    notifyHint:
+      "그 탭을 보고 있을 때는 보내지 않습니다. 승인 대기와, 할 일로 지시한 작업의 완료는 이 설정과 관계없이 알립니다.",
     title: "설정",
     close: "닫기",
   },
@@ -671,6 +676,8 @@ export default {
     elapsedMinutes: "{{m}}분",
     elapsedHoursMinutes: "{{h}}시간 {{m}}분",
     countSuffix: " ({{count}}개)",
+    goToWindow: "{{name}} 창으로 이동",
+    notifyDoneTitle: "{{tool}} · 작업 완료",
     notifyWaitingTitle: "{{tool}} · 승인 대기",
     visiblePaneSuffix: " · 보이는 pane",
     stale: "마지막으로 확인한 상태입니다 (연결 확인 중)",

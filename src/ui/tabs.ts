@@ -151,7 +151,7 @@ export class TabManager {
             badge = document.createElement("span");
             tab.element.insertBefore(badge, tab.label.nextSibling);
           }
-          badge.className = `agent-badge ${kind}`;
+          badge.className = `agent-badge state-mark ${kind}`;
           badge.title = title ?? "";
         },
       };

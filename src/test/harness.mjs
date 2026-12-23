@@ -44,21 +44,36 @@ export class Element {
     toggle: (name, on) => (on ? this.classes.add(name) : this.classes.delete(name)),
     contains: (name) => this.classes.has(name),
   };
+  parentElement = null;
+  adopt(nodes) {
+    for (const node of nodes) {
+      node.remove?.();
+      node.parentElement = this;
+    }
+    return nodes;
+  }
   append(...nodes) {
-    this.children.push(...nodes);
+    this.children.push(...this.adopt(nodes));
   }
   appendChild(node) {
-    this.children.push(node);
+    this.append(node);
   }
   prepend(...nodes) {
-    this.children.unshift(...nodes);
+    this.children.unshift(...this.adopt(nodes));
   }
-  insertBefore(node) {
-    this.children.push(node);
+  insertBefore(node, before) {
+    this.adopt([node]);
+    const at = this.children.indexOf(before);
+    this.children.splice(at < 0 ? this.children.length : at, 0, node);
   }
   replaceChildren(...nodes) {
-    this.children = nodes;
+    this.children = this.adopt(nodes);
   }
+  click() {
+    this.onclick?.();
+    this.listeners.click?.forEach((run) => run());
+  }
+  listeners = {};
   querySelector(selector) {
     return this.children.find((c) => `.${String(c.className).split(" ")[0]}` === selector) ?? null;
   }
@@ -71,9 +86,15 @@ export class Element {
   contains() {
     return false;
   }
-  remove() {}
+  remove() {
+    const siblings = this.parentElement?.children;
+    if (siblings?.includes(this)) siblings.splice(siblings.indexOf(this), 1);
+    this.parentElement = null;
+  }
   focus() {}
-  addEventListener() {}
+  addEventListener(type, run) {
+    (this.listeners[type] ??= []).push(run);
+  }
   setAttribute() {}
   removeAttribute() {}
   scrollIntoView() {}

@@ -40,6 +40,7 @@
   --status-orange: #ffb000;
   --status-gray: #8b9096;
   --status-red: #ff6259;
+  --status-blue: #3b8ef5;
   --mono: "JetBrains Mono", "Burrow Hangul", ui-monospace, monospace;
   /* Prose in panels and toasts; the monospace stack is only for terminal-like text. */
   --ui: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", sans-serif;
