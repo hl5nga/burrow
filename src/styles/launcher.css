@@ -294,3 +294,24 @@
   color: var(--amber);
   border-color: color-mix(in srgb, var(--amber) 40%, transparent);
 }
+
+/* Many connections: two columns where they fit, one where they don't. */
+.launcher.many {
+  width: min(960px, calc(100% - 48px));
+}
+
+.launcher.many .launcher-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(420px, 100%), 1fr));
+  align-content: start;
+}
+
+.launcher.many .launcher-hint,
+.launcher.many .launcher-new {
+  grid-column: 1 / -1;
+}
+
+/* The switch alone (its tooltip explains it) leaves room for the names. */
+.launcher.many .launcher-auto-text {
+  display: none;
+}

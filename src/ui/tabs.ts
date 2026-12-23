@@ -10,6 +10,7 @@ import { shellQuote } from "./shell-quote";
 import { showToast } from "./toast";
 import { checkReachable, type Reachability } from "./reachability";
 import { guardPaste } from "./paste-guard";
+import { SingleFlight } from "./single-flight";
 import type { Level, ResourceTarget } from "./resource-chip";
 import { t } from "../i18n";
 
@@ -31,6 +32,8 @@ interface ConnectionControl extends Connection {
   /** Consecutive attempts that reached sshd but failed right away. */
   quickFailures: number;
   timer?: number;
+  /** Keeps reconnect attempts from overlapping (Enter, ↻, network changes). */
+  flight: SingleFlight;
   /** When the VPN was last brought up for this outage (rate limit); cleared once connected. */
   vpnTriedAt?: number;
   /** The user pressed reconnect: try the VPN again regardless of the rate limit. */
@@ -463,6 +466,7 @@ export class TabManager {
         everConnected: false,
         attempt: 0,
         quickFailures: 0,
+        flight: new SingleFlight(),
       },
       context: { host: spec.options?.remote ? "" : "local", cwd: "", branch: "" },
     };
@@ -507,6 +511,8 @@ export class TabManager {
         },
         spec.options,
       );
+      // Closed while the process was still starting: nothing else will end it.
+      if (!this.tabs.includes(tab)) return tab.session.dispose();
       if (tab === this.active) tab.session.focus();
       if (spec.eventLog && spec.connection) {
         tab.eventStream = this.startEvents(tab, spec.connection.profileId, spec.eventLog);
@@ -650,6 +656,8 @@ export class TabManager {
       t.host.hidden = !on;
       t.element.classList.toggle("active", on);
     }
+    // More tabs than fit: the strip scrolls to the one in use.
+    tab.element.scrollIntoView({ inline: "nearest", block: "nearest" });
     tab.session?.focus();
     this.events.onActiveContext(tab.session ? tab.context : undefined);
     this.events.onActiveConnection(tab.connection && { ...tab.connection });
@@ -697,6 +705,17 @@ export class TabManager {
     const c = tab.connection;
     const session = tab.session;
     if (!c || !session || !this.tabs.includes(tab)) return;
+    // A retry left over from before the connection came back.
+    if (c.state === "connected") return;
+    const askedAgain = await c.flight.run(() => this.attemptReconnect(tab, c, session));
+    // Asked again while that attempt was finding the host down: don't sit out
+    // the backoff.
+    if (askedAgain && c.state === "offline" && this.tabs.includes(tab)) {
+      this.scheduleReconnect(tab, 0);
+    }
+  }
+
+  private async attemptReconnect(tab: Tab, c: ConnectionControl, session: TerminalSession) {
     c.attempt++;
     // Don't let ssh sit in a long TCP timeout while the host is asleep or the
     // network is down; a 2-second check decides whether to try at all.

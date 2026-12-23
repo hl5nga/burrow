@@ -119,6 +119,13 @@ export function suggestVpnDisconnect(preConnect: string): string | null {
   return null;
 }
 
+/** The pre-connect command for a VPN this Mac already knows about. */
+export function vpnStartCommand(service: { kind: string; name: string }): string {
+  if (service.kind === "Tailscale") return "tailscale up";
+  // Runs in a shell: keep the name from being expanded inside the quotes.
+  return `scutil --nc start "${service.name.replace(/[\\"$`]/g, "\\$&")}"`;
+}
+
 export function emptyCommand(type: CommandType = "shell"): StoredCommand {
   return {
     id: "",

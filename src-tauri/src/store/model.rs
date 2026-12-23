@@ -594,15 +594,12 @@ impl Default for KeybindingsFile {
             bind("close-tab", "Cmd+W"),
             bind("next-tab", "Cmd+Shift+]"),
             bind("previous-tab", "Cmd+Shift+["),
-            bind("search-scrollback", "Cmd+F"),
             bind("open-command-manager", "Cmd+,"),
-            bind("split-pane", "Cmd+D"),
             bind("toggle-agent-dashboard", "Cmd+Shift+A"),
             bind("copy", "Cmd+C"),
             bind("open-keybindings", "Cmd+/"),
             bind("toggle-file-browser", "Cmd+Shift+E"),
             bind("toggle-draft-editor", "Cmd+Shift+D"),
-            bind("toggle-input-language", "Cmd+Shift+L"),
             bind("ask-ai", "Cmd+Shift+K"),
         ];
         bindings.extend((1..=9).map(|n| bind(&format!("select-tab-{n}"), &format!("Cmd+{n}"))));

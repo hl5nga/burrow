@@ -160,6 +160,8 @@ body {
 
 #app {
   display: grid;
+  /* Without this the column grows to its widest content, past the window. */
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: var(--titlebar-h) 1fr var(--statusbar-h);
   height: 100%;
 }
@@ -216,6 +218,8 @@ body::after {
   flex: 1;
   min-width: 0;
   align-items: flex-end;
+  overflow: auto hidden;
+  scrollbar-width: none;
 }
 
 .tab {
@@ -366,6 +370,13 @@ body::after {
   cursor: default;
 }
 
+/* Stays in reach when the tabs scroll. */
+.tabs .tab-add {
+  position: sticky;
+  right: 0;
+  background: var(--bg-elevated);
+}
+
 .tab-add:hover {
   color: var(--text-hi);
 }
@@ -415,6 +426,9 @@ body::after {
 
 .statusbar {
   display: flex;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
   align-items: center;
   gap: 16px;
   padding: 0 14px;
@@ -431,8 +445,42 @@ body::after {
 
 .statusbar .seg {
   display: flex;
+  flex-shrink: 0;
   align-items: center;
   gap: 7px;
+}
+
+/* Long names give way first, down to what is still recognisable. */
+.statusbar .seg.host,
+.statusbar .seg.branch {
+  flex-shrink: 1;
+  min-width: 72px;
+}
+
+.statusbar .seg.cwd {
+  display: block;
+  flex-shrink: 4;
+  min-width: 96px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.statusbar .host-name,
+.statusbar .branch-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@media (max-width: 899px) {
+  .statusbar {
+    gap: 8px;
+    padding: 0 10px;
+  }
+
+  footer.statusbar .seg.agents-status {
+    gap: 8px;
+  }
 }
 
 .statusbar .seg.host {
@@ -557,15 +605,4 @@ body::after {
 
 .draft-hotkey[hidden] {
   display: none;
-}
-
-.draft-chip.lang {
-  margin-left: 10px;
-  font-weight: 700;
-}
-
-.draft-chip.lang.ko {
-  color: var(--amber-fg);
-  background: var(--amber-fill);
-  border-color: var(--amber);
 }

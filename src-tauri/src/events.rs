@@ -113,7 +113,7 @@ pub fn remote_event_stop(
         "rm -f \"{log}\"; pkill -f \"tail -n 0 -F $HOME/.burrow/events/{}.log\" 2>/dev/null; true",
         stream.session
     );
-    remote::side_command(&store, &profile, &script, None).map(|_| ())
+    remote::side_command(&store, &profile, &script, None, remote::QUERY_LIMIT).map(|_| ())
 }
 
 impl EventStreams {

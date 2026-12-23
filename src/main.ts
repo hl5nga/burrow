@@ -50,6 +50,8 @@ import "./styles/command-manager.css";
 import "./styles/blocks.css";
 import "./styles/hud.css";
 import { showStoreRecoveries } from "./ui/toast";
+import { patchConfig } from "./ui/config";
+import { countByState } from "./ui/statusbar-summary";
 
 const app = document.querySelector<HTMLElement>("#app")!;
 
@@ -102,6 +104,9 @@ function connectionStateLabel(state: Connection["state"]): string {
 // fresh event from the tab manager.
 let lastConnection: Connection | undefined;
 let lastContext: SessionContext | undefined;
+let agentItems: ReturnType<AgentMonitor["summaryForActiveTab"]> = [];
+/** Order of the per-state counts when the chips don't fit. */
+const SUMMARY_ORDER = ["waiting", "error", "working", "done", "unknown", "none"] as const;
 
 function showConnection(connection: Connection | undefined) {
   lastConnection = connection;
@@ -143,6 +148,9 @@ function showContext(context: SessionContext | undefined) {
   const branch = tmuxBranch() ?? context?.branch ?? "";
   status.branch.hidden = !branch;
   status.branchName.textContent = branch;
+  status.cwd.title = context?.cwd ?? "";
+  status.branch.title = branch;
+  status.host.title = context?.host ?? "";
 }
 
 const tabs = new TabManager(
@@ -191,17 +199,38 @@ function updateAgentStatusBar() {
   showContext(lastContext);
   const items = agents.summaryForActiveTab();
   status.agentsStatus.hidden = items.length === 0;
+  agentItems = items;
+  fitStatusbar();
+}
+
+function agentChip(state: string, text: string, title: string, stale?: boolean) {
+  const chip = document.createElement("span");
+  chip.className = `agent-chip ${state}${stale ? " stale" : ""}`;
+  if (title) chip.title = title;
+  const dot = document.createElement("span");
+  dot.className = "agent-chip-dot";
+  dot.textContent = "●";
+  chip.append(dot, document.createTextNode(text));
+  return chip;
+}
+
+/** One chip per agent while they fit, otherwise a count per state. */
+function fitStatusbar() {
   status.agentsStatus.replaceChildren(
-    ...items.map(({ label, state }) => {
-      const chip = document.createElement("span");
-      chip.className = `agent-chip ${state}`;
-      chip.append(document.createElement("span"), document.createTextNode(label));
-      chip.firstElementChild!.className = "agent-chip-dot";
-      chip.firstElementChild!.textContent = "●";
-      return chip;
-    }),
+    ...agentItems.map(({ label, state, stale }) =>
+      agentChip(state, label, stale ? t("agents.stale") : "", stale),
+    ),
+  );
+  const bar = status.agentsStatus.parentElement!;
+  if (bar.scrollWidth <= bar.clientWidth) return;
+  const stale = agentItems.some((i) => i.stale);
+  status.agentsStatus.replaceChildren(
+    ...countByState(agentItems, SUMMARY_ORDER).map(({ state, count, labels }) =>
+      agentChip(state, String(count), labels.join(", "), stale),
+    ),
   );
 }
+new ResizeObserver(() => fitStatusbar()).observe(status.agentsStatus.parentElement!);
 status.agentsStatus.addEventListener("click", () => agents.toggle());
 status.agentsStatus.title = t("statusbar.agentsDashboard");
 // Never unsubscribed: main.ts's status bar lives for the app's lifetime.
@@ -335,11 +364,6 @@ keys.register({
   run: () => drafts.toggle(),
 });
 keys.register({
-  id: "toggle-input-language",
-  label: t("keybindings.actions.inputLanguage"),
-  run: () => void drafts.toggleLanguage(),
-});
-keys.register({
   id: "toggle-file-browser",
   label: t("keybindings.actions.fileBrowser"),
   run: () => files.toggle(),
@@ -387,42 +411,11 @@ keys.addToggle(
   () => tabs.copyOnSelect,
   (on) => {
     tabs.copyOnSelect = on;
-    void invoke<Record<string, unknown>>("store_get", { kind: "config" }).then((config) =>
-      invoke("store_put", { kind: "config", value: { ...config, copyOnSelect: on } }),
-    );
+    void patchConfig({ copyOnSelect: on });
   },
 );
-// The language switch also works while another app is in front (system-wide hotkey).
-const GLOBAL_LANG_KEY = "burrow.globalLanguageKey";
-const globalLangOn = () => {
-  try {
-    return localStorage.getItem(GLOBAL_LANG_KEY) !== "0";
-  } catch {
-    return true;
-  }
-};
-let globalLangApplied: string | undefined;
-function syncGlobalLanguageKey() {
-  const combo = globalLangOn() ? keys.combo("toggle-input-language") : "";
-  if (combo === globalLangApplied) return;
-  globalLangApplied = combo;
-  invoke("global_language_hotkey", { combo }).catch((err) => {
-    globalLangApplied = undefined;
-    showToast(t("keybindings.toggles.globalLanguageFailed", { error: String(err) }));
-  });
-}
-keys.addToggle(t("keybindings.toggles.globalLanguage"), globalLangOn, (on) => {
-  try {
-    localStorage.setItem(GLOBAL_LANG_KEY, on ? "1" : "0");
-  } catch {
-    /* the choice just isn't remembered */
-  }
-  syncGlobalLanguageKey();
-});
 keys.onChange(() => {
-  syncGlobalLanguageKey();
   drafts.setHotkey(keys.label("toggle-draft-editor"));
-  drafts.setLangHotkey(keys.label("toggle-input-language"));
   frequent.setHotkey(keys.label("toggle-frequent-panel"));
 });
 void keys.load();

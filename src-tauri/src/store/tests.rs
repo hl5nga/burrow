@@ -394,3 +394,41 @@ fn old_task_files_get_serials_and_completion_times() {
     let again = store.get_json("tasks").unwrap();
     assert_eq!(again, value);
 }
+
+#[test]
+fn patching_config_changes_only_the_named_settings() {
+    let root = TempRoot::new();
+    let store = Arc::new(Store::open(root.0.clone()).unwrap());
+    let patch = |v: serde_json::Value| v.as_object().unwrap().clone();
+
+    // Features saving at the same moment each keep their own change.
+    let threads: Vec<_> = [
+        serde_json::json!({ "theme": "paper" }),
+        serde_json::json!({ "locale": "ko" }),
+        serde_json::json!({ "fontLevel": 5 }),
+        serde_json::json!({ "autoOpenId": "local" }),
+    ]
+    .into_iter()
+    .map(|value| {
+        let store = Arc::clone(&store);
+        let patch = patch(value);
+        std::thread::spawn(move || store.patch_config(patch).unwrap())
+    })
+    .collect();
+    threads.into_iter().for_each(|t| t.join().unwrap());
+
+    let config = store.load::<ConfigFile>();
+    assert_eq!(config.theme, "paper");
+    assert_eq!(config.locale, "ko");
+    assert_eq!(config.font_level, 5);
+    assert_eq!(config.auto_open_id.as_deref(), Some("local"));
+    assert_eq!(config.promotion_threshold, 3);
+
+    assert!(store
+        .patch_config(patch(serde_json::json!({ "themeName": "x" })))
+        .is_err());
+    assert!(store
+        .patch_config(patch(serde_json::json!({ "fontLevel": "big" })))
+        .is_err());
+    assert_eq!(store.load::<ConfigFile>().theme, "paper");
+}

@@ -29,9 +29,18 @@ pub struct Entry {
 #[derive(Debug, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase", tag = "kind")]
 pub enum FileContent {
-    Text { text: String, size: u64 },
-    TooLarge { size: u64 },
-    Binary { size: u64 },
+    /// `utf8` false: shown with replacement characters and never saved back.
+    Text {
+        text: String,
+        size: u64,
+        utf8: bool,
+    },
+    TooLarge {
+        size: u64,
+    },
+    Binary {
+        size: u64,
+    },
 }
 
 fn quote(s: &str) -> String {
@@ -123,9 +132,14 @@ pub fn fs_list(
         Some(id) => {
             let profile = remote::load_profile(&store, &id)?;
             let command = format!("sh -s -- {}", quote(&path));
-            let out =
-                remote::side_command(&store, &profile, &command, Some(LIST_SCRIPT.as_bytes()))
-                    .map_err(|e| format!("{path}: {e}"))?;
+            let out = remote::side_command(
+                &store,
+                &profile,
+                &command,
+                Some(LIST_SCRIPT.as_bytes()),
+                remote::ACTION_LIMIT,
+            )
+            .map_err(|e| format!("{path}: {e}"))?;
             Ok(parse_listing(&out))
         }
     }
@@ -135,10 +149,13 @@ fn classify(bytes: Vec<u8>, size: u64) -> FileContent {
     if bytes[..bytes.len().min(SNIFF)].contains(&0) {
         return FileContent::Binary { size };
     }
-    FileContent::Text {
-        text: String::from_utf8_lossy(&bytes).into_owned(),
-        size,
-    }
+    // Anything else (EUC-KR, Latin-1) can be shown, but saving it back would
+    // replace every byte that didn't decode.
+    let (text, utf8) = match String::from_utf8(bytes) {
+        Ok(text) => (text, true),
+        Err(e) => (String::from_utf8_lossy(e.as_bytes()).into_owned(), false),
+    };
+    FileContent::Text { text, size, utf8 }
 }
 
 fn read_local(path: &Path) -> Result<FileContent, String> {
@@ -179,8 +196,10 @@ pub fn fs_read(
         Some(id) => {
             let profile = remote::load_profile(&store, &id)?;
             let script = read_script(&path);
-            let out = remote::side_command(&store, &profile, &script, None)?;
-            let (head, body) = out.split_once('\n').unwrap_or((&out, ""));
+            let out = remote::side_bytes(&store, &profile, &script, None, remote::TRANSFER_LIMIT)?;
+            let cut = out.iter().position(|&b| b == b'\n').unwrap_or(out.len());
+            let head = String::from_utf8_lossy(&out[..cut]);
+            let body = out.get(cut + 1..).unwrap_or_default();
             if head == "burrow:not-a-file" {
                 return Err("파일이 아닙니다".into());
             }
@@ -191,7 +210,7 @@ pub fn fs_read(
             if size > MAX_PREVIEW {
                 return Ok(FileContent::TooLarge { size });
             }
-            Ok(classify(body.as_bytes().to_vec(), size))
+            Ok(classify(body.to_vec(), size))
         }
     }
 }
@@ -212,22 +231,73 @@ fn is_editable(path: &str) -> bool {
         .is_some_and(|(stem, ext)| !stem.is_empty() && EDITABLE.contains(&ext))
 }
 
-fn write_local(path: &Path, text: &str) -> Result<(), String> {
+#[derive(Debug, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SaveOutcome {
+    Saved,
+    /// The file is no longer what was opened; nothing was written.
+    Changed,
+}
+
+/// `expected` is what the editor started from: a file that has moved on since
+/// is left alone. None overwrites whatever is there.
+fn write_local(path: &Path, text: &str, expected: Option<&str>) -> Result<SaveOutcome, String> {
     let meta = std::fs::metadata(path).map_err(|e| e.to_string())?;
     if !meta.is_file() {
         return Err("파일이 아닙니다".into());
     }
+    if let Some(expected) = expected {
+        if std::fs::read(path).map_err(|e| e.to_string())? != expected.as_bytes() {
+            return Ok(SaveOutcome::Changed);
+        }
+    }
     // In place, so permissions, ownership and symlinks stay as they are.
-    std::fs::write(path, text).map_err(|e| e.to_string())
+    std::fs::write(path, text).map_err(|e| e.to_string())?;
+    Ok(SaveOutcome::Saved)
 }
 
-/// Remote: land the text in a temp file first so a dropped connection can't
-/// leave a half-written document, then copy over the original in place.
-fn write_script(path: &str) -> String {
+/// The number POSIX `cksum` prints, to compare with a file on the host.
+fn cksum(data: &[u8]) -> u32 {
+    let mut crc: u32 = 0;
+    let mut feed = |byte: u8| {
+        crc ^= u32::from(byte) << 24;
+        for _ in 0..8 {
+            let carry = crc & 0x8000_0000 != 0;
+            crc <<= 1;
+            if carry {
+                crc ^= 0x04C1_1DB7;
+            }
+        }
+    };
+    data.iter().for_each(|&b| feed(b));
+    // The length follows the data, lowest byte first.
+    let mut len = data.len();
+    while len > 0 {
+        feed(len as u8);
+        len >>= 8;
+    }
+    !crc
+}
+
+/// Remote: land the text in a temp file first, and copy it over the original
+/// only when all `len` bytes arrived. A dropped connection ends stdin like any
+/// other end of input, so the size is the only proof the text is complete.
+/// With `expected`, the original must also still be what was opened.
+fn write_script(path: &str, len: usize, expected: Option<&str>) -> String {
+    let unchanged = expected.map_or_else(String::new, |old| {
+        format!(
+            "[ \"$(cksum < \"$f\" | tr -s ' ')\" = '{} {}' ] || {{ echo 'burrow:changed'; exit 0; }}; ",
+            cksum(old.as_bytes()),
+            old.len()
+        )
+    });
     format!(
         "f={p}; [ -f \"$f\" ] || {{ echo 'burrow:not-a-file'; exit 0; }}; \
-         t=\"$f.burrow-tmp.$$\"; cat > \"$t\" && cat -- \"$t\" > \"$f\"; r=$?; rm -f \"$t\"; \
-         [ $r -eq 0 ] && echo 'burrow:saved'",
+         t=\"$f.burrow-tmp.$$\"; trap 'rm -f \"$t\"' EXIT; \
+         (umask 077; cat > \"$t\") || exit 1; \
+         [ \"$(wc -c < \"$t\" | tr -d ' ')\" = {len} ] || {{ echo 'burrow:incomplete'; exit 0; }}; \
+         {unchanged}\
+         cat -- \"$t\" > \"$f\" && echo 'burrow:saved'",
         p = quote(path)
     )
 }
@@ -240,28 +310,37 @@ pub fn fs_write(
     profile_id: Option<String>,
     path: String,
     text: String,
-) -> Result<(), String> {
+    expected: Option<String>,
+) -> Result<SaveOutcome, String> {
     check_path(&path)?;
     if !is_editable(&path) {
         return Err("이 종류의 파일은 저장할 수 없습니다".into());
     }
+    let expected = expected.as_deref();
     match profile_id {
-        None => write_local(Path::new(&path), &text),
+        None => write_local(Path::new(&path), &text, expected),
         Some(id) => {
             let profile = remote::load_profile(&store, &id)?;
             let out = remote::side_command(
                 &store,
                 &profile,
-                &write_script(&path),
+                &write_script(&path, text.len(), expected),
                 Some(text.as_bytes()),
+                remote::TRANSFER_LIMIT,
             )?;
             if out.contains("burrow:not-a-file") {
                 return Err("파일이 아닙니다".into());
             }
+            if out.contains("burrow:incomplete") {
+                return Err("전송이 중간에 끊겨 저장하지 않았습니다. 원본은 그대로입니다".into());
+            }
+            if out.contains("burrow:changed") {
+                return Ok(SaveOutcome::Changed);
+            }
             if !out.contains("burrow:saved") {
                 return Err("원격 저장에 실패했습니다".into());
             }
-            Ok(())
+            Ok(SaveOutcome::Saved)
         }
     }
 }
@@ -308,7 +387,8 @@ pub fn fs_read_data_uri(
                  if [ \"$s\" -le {MAX_ASSET} ]; then base64 < \"$f\" | tr -d '\\n'; fi",
                 p = quote(&path)
             );
-            let out = remote::side_command(&store, &profile, &script, None)?;
+            let out =
+                remote::side_command(&store, &profile, &script, None, remote::TRANSFER_LIMIT)?;
             let (head, body) = out.split_once('\n').unwrap_or((&out, ""));
             let size: u64 = head
                 .strip_prefix("burrow:size:")
@@ -397,10 +477,10 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("a.md");
         std::fs::write(&file, "old").unwrap();
-        write_local(&file, "새 내용\n").unwrap();
+        write_local(&file, "새 내용\n", None).unwrap();
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "새 내용\n");
-        assert!(write_local(&dir.join("missing.md"), "x").is_err());
-        assert!(write_local(&dir, "x").is_err());
+        assert!(write_local(&dir.join("missing.md"), "x", None).is_err());
+        assert!(write_local(&dir, "x", None).is_err());
         for ok in [
             "/x/README.MD",
             "/x/.env",
@@ -415,6 +495,95 @@ mod tests {
             assert!(!is_editable(no), "{no}");
         }
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_cut_off_upload_leaves_the_original_alone() {
+        use std::io::Write as _;
+        use std::process::{Command, Stdio};
+        let dir = std::env::temp_dir().join(format!("burrow-upload-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("it's notes.md");
+        std::fs::write(&file, "original\n").unwrap();
+        let text = "새 내용 one\ntwo\n";
+        let save = |sent: &[u8]| {
+            let script = write_script(file.to_str().unwrap(), text.len(), Some("original\n"));
+            let mut child = Command::new("sh")
+                .args(["-c", &script])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap();
+            child.stdin.take().unwrap().write_all(sent).unwrap();
+            String::from_utf8(child.wait_with_output().unwrap().stdout).unwrap()
+        };
+
+        assert!(save(&text.as_bytes()[..7]).contains("burrow:incomplete"));
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "original\n");
+        assert!(save(text.as_bytes()).contains("burrow:saved"));
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+        // No temp file is left behind either way.
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_file_changed_since_it_was_opened_is_not_overwritten() {
+        use std::io::Write as _;
+        use std::process::{Command, Stdio};
+        let dir = std::env::temp_dir().join(format!("burrow-changed-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("notes.md");
+        // Longer than a byte can count, so the length part of cksum is covered.
+        let opened = "열었을 때의 내용\r\n".repeat(40);
+        let remote_save = |expected: Option<&str>| {
+            let script = write_script(file.to_str().unwrap(), 4, expected);
+            let mut child = Command::new("sh")
+                .args(["-c", &script])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap();
+            child.stdin.take().unwrap().write_all(b"mine").unwrap();
+            String::from_utf8(child.wait_with_output().unwrap().stdout).unwrap()
+        };
+        let content = || std::fs::read_to_string(&file).unwrap();
+
+        std::fs::write(&file, "the agent's edit").unwrap();
+        assert_eq!(
+            write_local(&file, "mine", Some(&opened)).unwrap(),
+            SaveOutcome::Changed
+        );
+        assert!(remote_save(Some(&opened)).contains("burrow:changed"));
+        assert_eq!(content(), "the agent's edit");
+        // Told to overwrite, both do.
+        assert!(remote_save(None).contains("burrow:saved"));
+        assert_eq!(content(), "mine");
+
+        for expected in [opened.as_str(), ""] {
+            std::fs::write(&file, expected).unwrap();
+            assert!(remote_save(Some(expected)).contains("burrow:saved"));
+            std::fs::write(&file, expected).unwrap();
+            assert_eq!(
+                write_local(&file, "mine", Some(expected)).unwrap(),
+                SaveOutcome::Saved
+            );
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_file_that_is_not_utf8_is_marked() {
+        // "한글" in EUC-KR.
+        let euc_kr = vec![0xc7, 0xd1, 0xb1, 0xdb];
+        assert!(matches!(
+            classify(euc_kr, 4),
+            FileContent::Text { utf8: false, .. }
+        ));
+        assert!(matches!(
+            classify("한글".into(), 6),
+            FileContent::Text { utf8: true, .. }
+        ));
     }
 
     #[test]

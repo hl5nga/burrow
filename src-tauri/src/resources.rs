@@ -90,7 +90,13 @@ pub fn resource_sample(
         None => sample_local()?,
         Some(id) => {
             let profile = remote::load_profile(&store, &id)?;
-            remote::side_command(&store, &profile, "sh -s", Some(SCRIPT.as_bytes()))?
+            remote::side_command(
+                &store,
+                &profile,
+                "sh -s",
+                Some(SCRIPT.as_bytes()),
+                remote::QUERY_LIMIT,
+            )?
         }
     };
     parse(&out)

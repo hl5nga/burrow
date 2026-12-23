@@ -117,7 +117,13 @@ pub fn clip_image_save(
          find \"$d\" -name 'clip-*' -mmin +{KEEP_MINUTES} -delete 2>/dev/null; \
          cat > \"$d/{name}\" && printf '%s\\n' \"$d/{name}\""
     );
-    let out = remote::side_command(&store, &profile, &script, Some(&bytes))?;
+    let out = remote::side_command(
+        &store,
+        &profile,
+        &script,
+        Some(&bytes),
+        remote::TRANSFER_LIMIT,
+    )?;
     out.lines()
         .rev()
         .find(|l| l.ends_with(&name))
@@ -186,7 +192,13 @@ pub fn drop_file_prepare(
          find \"$d\" -name 'drop-*' -mmin +{KEEP_MINUTES} -delete 2>/dev/null; \
          cat > \"$d/{name}\" && printf '%s\\n' \"$d/{name}\""
     );
-    let out = remote::side_command(&store, &profile, &script, Some(&bytes))?;
+    let out = remote::side_command(
+        &store,
+        &profile,
+        &script,
+        Some(&bytes),
+        remote::TRANSFER_LIMIT,
+    )?;
     out.lines()
         .rev()
         .find(|l| l.ends_with(&name))

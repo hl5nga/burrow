@@ -88,9 +88,12 @@ export class Keybindings {
     try {
       this.defaults = await invoke<Binding[]>("keybinding_defaults");
       const file = await invoke<{ bindings: Binding[] }>("store_get", { kind: "keybindings" });
-      // Files from older builds lack newer actions: those get their default.
-      const known = new Set(file.bindings.map((b) => b.action));
-      this.bindings = [...file.bindings, ...this.defaults.filter((d) => !known.has(d.action))];
+      // Files from older builds lack newer actions (those get their default) and
+      // may still list removed ones (those are dropped).
+      const current = new Set(this.defaults.map((d) => d.action));
+      const saved = file.bindings.filter((b) => current.has(b.action));
+      const known = new Set(saved.map((b) => b.action));
+      this.bindings = [...saved, ...this.defaults.filter((d) => !known.has(d.action))];
     } catch (err) {
       showToast(t("keybindings.panel.loadFailed", { error: String(err) }));
       this.bindings = [...this.defaults];
@@ -121,7 +124,7 @@ export class Keybindings {
       e.stopPropagation();
       return this.close();
     }
-    // Mid-composition only modified keys count (the language switch must work then).
+    // Mid-composition only modified keys count: ⌘ shortcuts work while typing Korean.
     if (e.isComposing && !e.metaKey && !e.ctrlKey && !e.altKey) return;
     // Plain typing never reaches the lookup.
     if (!e.metaKey && !e.ctrlKey && !e.altKey && !/^F\d+$/.test(e.code)) return;
@@ -134,11 +137,6 @@ export class Keybindings {
     if (handled === false) return;
     e.preventDefault();
     e.stopPropagation();
-  }
-
-  /** The raw combo bound to an action ("" when unbound). */
-  combo(action: string): string {
-    return this.bindings.find((x) => x.action === action)?.keys ?? "";
   }
 
   /** The combo currently bound to an action, for menus and hints. */

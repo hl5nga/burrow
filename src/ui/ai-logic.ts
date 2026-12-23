@@ -50,9 +50,76 @@ export function trimScreen(text: string, lines: number, maxChars = MAX_SCREEN_CH
   return out;
 }
 
-/** Replaces whatever the user's secret patterns match. A broken pattern is skipped. */
+const KEY_EDGE = String.raw`[^\n-]*PRIVATE KEY[^\n-]*-----`;
+/** A quoted value, or everything up to the next separator. */
+const VALUE = String.raw`"[^"\n]*"|'[^'\n]*'|[^\s"',;&]+`;
+const KEEP_NAME = `$1${MASK}`;
+
+/** Always applied, whatever the user's pattern file says. */
+const BUILTIN: [RegExp, string][] = [
+  // A private key: the whole block, or the lines that follow if its end is off screen.
+  [
+    new RegExp(
+      `-----BEGIN ${KEY_EDGE}(?:[\\s\\S]*?-----END ${KEY_EDGE}|` +
+        String.raw`(?:\n[ \t]*(?:[A-Za-z0-9+/=]*|[A-Za-z-]+: [^\n]*)[ \t]*(?=\n|$))*)`,
+      "g",
+    ),
+    MASK,
+  ],
+  // Its end without its beginning (scrolled out of what is sent).
+  [
+    new RegExp(String.raw`(?:^[ \t]*[A-Za-z0-9+/=]+[ \t]*\n)*[ \t]*-----END ${KEY_EDGE}`, "gm"),
+    MASK,
+  ],
+  // The middle of one: several long base64 lines in a row.
+  [/(?:^[ \t]*[A-Za-z0-9+/]{60,}={0,2}[ \t]*(?:\n|$)){3,}/gm, `${MASK}\n`],
+  // Keys and tokens with a recognisable shape (Anthropic, OpenAI, Google, AWS,
+  // GitHub, Slack, Stripe, npm, Telegram, JWT).
+  [/\bsk-[A-Za-z0-9_-]{16,}/g, MASK],
+  [/\bAIza[0-9A-Za-z_-]{30,}/g, MASK],
+  [/\b(?:AKIA|ASIA)[0-9A-Z]{16}/g, MASK],
+  [/\bgh[pousr]_[A-Za-z0-9]{30,}|\bgithub_pat_[A-Za-z0-9_]{22,}/g, MASK],
+  [/\bxox[abprs]-[A-Za-z0-9-]{10,}/g, MASK],
+  [/\b[sr]k_(?:live|test)_[A-Za-z0-9]{16,}/g, MASK],
+  [/\bnpm_[A-Za-z0-9]{30,}/g, MASK],
+  [/\b\d{8,10}:[A-Za-z0-9_-]{35}\b/g, MASK],
+  [/\beyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}/g, MASK],
+  // Authorization headers and bearer tokens.
+  [/(\bBearer[ \t]+)[A-Za-z0-9._~+/=-]{8,}/gi, KEEP_NAME],
+  [
+    /(\bAuthorization["']?[ \t]*:[ \t]*["']?(?:Basic|Token)[ \t]+)[A-Za-z0-9._~+/=-]{8,}/gi,
+    KEEP_NAME,
+  ],
+  // The password in an address: postgres://user:password@host
+  [/(\b[a-z][a-z0-9+.-]*:\/\/[^\s/:@'"]*:)[^\s/'"]+(?=@)/gi, KEEP_NAME],
+  // NAME=value, "name": "value", name: value
+  [
+    new RegExp(
+      String.raw`((?:secret|token|passw(?:or)?d|api[_-]?key|access[_-]?key|private[_-]?key|credential|비밀번호|암호)[A-Za-z0-9_-]*["']?[ \t]*[:=][ \t]*)(?:${VALUE})`,
+      "gi",
+    ),
+    KEEP_NAME,
+  ],
+  // Passwords given on a command line.
+  [
+    new RegExp(
+      String.raw`(--(?:password|passwd|token|api-?key|secret|client-secret)(?:=|[ \t]+))(?:${VALUE})`,
+      "gi",
+    ),
+    KEEP_NAME,
+  ],
+  [/(\bsshpass[ \t]+-p[ \t]*)\S+/g, KEEP_NAME],
+  [/(\bmysql(?:dump|admin)?\b[^\n]*?[ \t]-p)[^\s-]\S*/g, KEEP_NAME],
+  [/([ \t](?:-u|--user)[ \t]+[^\s:'"]+:)[^\s'"]+/g, KEEP_NAME],
+];
+
+/**
+ * Replaces secrets with a mark: the built-in shapes first, then the user's own
+ * patterns (a broken one is skipped).
+ */
 export function maskSecrets(text: string, rules: SecretRule[]): string {
   let out = text;
+  for (const [pattern, replacement] of BUILTIN) out = out.replace(pattern, replacement);
   for (const rule of rules) {
     if (rule.enabled === false || !rule.pattern) continue;
     try {
@@ -62,6 +129,14 @@ export function maskSecrets(text: string, rules: SecretRule[]): string {
     }
   }
   return out;
+}
+
+/**
+ * The screen as it may leave the Mac. Masked before it is cut down, so that a
+ * cut can't separate a secret from what identifies it.
+ */
+export function prepareScreen(raw: string, lines: number, rules: SecretRule[]): string {
+  return trimScreen(maskSecrets(stripControl(raw), rules), lines);
 }
 
 /** The screen ends at a password/passphrase prompt: nothing from it may be sent. */

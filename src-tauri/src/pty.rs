@@ -1,8 +1,10 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
+#[cfg(test)]
+use std::sync::Arc;
 use std::sync::{Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -18,7 +20,8 @@ const COALESCE_WINDOW: Duration = Duration::from_millis(8);
 
 struct Session {
     master: Box<dyn MasterPty + Send>,
-    writer: Box<dyn Write + Send>,
+    /// Bytes on their way to the process; see `input_queue`.
+    input: mpsc::Sender<Vec<u8>>,
     killer: Box<dyn ChildKiller + Send + Sync>,
 }
 
@@ -54,20 +57,41 @@ pub(crate) fn trace_input(id: u32, data: &[u8]) {
     }
 }
 
+/// A program that stops reading leaves the pty full, and a write to it then
+/// blocks for as long as that lasts. Each session therefore has its own thread
+/// doing the writing, so it holds up neither the app nor the other tabs.
+fn input_queue(mut writer: Box<dyn Write + Send>) -> mpsc::Sender<Vec<u8>> {
+    let (tx, rx) = mpsc::channel::<Vec<u8>>();
+    thread::spawn(move || {
+        for data in rx {
+            // Fails once the process is gone; its exit is reported separately.
+            if writer.write_all(&data).is_err() {
+                break;
+            }
+        }
+    });
+    tx
+}
+
 impl PtyState {
+    fn queue(&self, id: u32, data: &[u8]) -> Result<(), String> {
+        let sessions = self.sessions.lock().unwrap();
+        let session = sessions.get(&id).ok_or("unknown session")?;
+        session
+            .input
+            .send(data.to_vec())
+            .map_err(|_| "the session no longer takes input".into())
+    }
+
     pub fn write(&self, id: u32, data: &[u8]) -> Result<(), String> {
-        let mut sessions = self.sessions.lock().unwrap();
-        let session = sessions.get_mut(&id).ok_or("unknown session")?;
         trace_input(id, data);
-        session.writer.write_all(data).map_err(|e| e.to_string())
+        self.queue(id, data)
     }
 
     /// Like `write`, but for a secret (a password): it is never part of the
     /// opt-in input trace.
     pub fn write_secret(&self, id: u32, data: &[u8]) -> Result<(), String> {
-        let mut sessions = self.sessions.lock().unwrap();
-        let session = sessions.get_mut(&id).ok_or("unknown session")?;
-        session.writer.write_all(data).map_err(|e| e.to_string())
+        self.queue(id, data)
     }
 
     #[cfg(debug_assertions)]
@@ -195,9 +219,36 @@ pub fn base_env(cmd: &mut CommandBuilder) {
 }
 
 /// How long after starting an ssh session its login password prompt is still
-/// answered or asked for; later "password:" lines belong to the remote shell
-/// (sudo and the like) and are never touched.
+/// answered or asked for, at most. The watch normally ends much sooner, as soon
+/// as ssh reports that it logged in (`AUTH_MARKER`).
 const PASSWORD_WINDOW: Duration = Duration::from_secs(90);
+
+/// Printed by ssh's `LocalCommand` once it has authenticated (see remote.rs).
+/// Everything after it comes from the remote side and is never answered. It is
+/// an OSC sequence the terminal ignores.
+pub(crate) const AUTH_MARKER: &str = "\x1b]9998;burrow-auth\x07";
+
+/// Profiles whose session is sitting at a password prompt, and since when.
+/// Side connections stay away from them meanwhile: without the password they
+/// can only fail, and repeated failures can get this Mac blocked by the host.
+static AWAITING_LOGIN: Mutex<BTreeMap<String, Instant>> = Mutex::new(BTreeMap::new());
+
+pub(crate) fn awaiting_login(profile_id: &str) -> bool {
+    AWAITING_LOGIN
+        .lock()
+        .unwrap()
+        .get(profile_id)
+        .is_some_and(|since| since.elapsed() < PASSWORD_WINDOW)
+}
+
+fn set_awaiting_login(profile_id: &str, waiting: bool) {
+    let mut map = AWAITING_LOGIN.lock().unwrap();
+    if waiting {
+        map.insert(profile_id.into(), Instant::now());
+    } else {
+        map.remove(profile_id);
+    }
+}
 
 /// What the watch wants done with a login password prompt.
 enum PromptAction {
@@ -215,6 +266,7 @@ pub struct PasswordWatch {
     saved: Option<String>,
     used_saved: bool,
     prompts: u32,
+    logged_in: bool,
     started: Instant,
     tail: String,
 }
@@ -226,16 +278,25 @@ impl PasswordWatch {
             saved,
             used_saved: false,
             prompts: 0,
+            logged_in: false,
             started: Instant::now(),
             tail: String::new(),
         }
     }
 
     fn feed(&mut self, bytes: &[u8]) -> Option<PromptAction> {
-        if self.started.elapsed() > PASSWORD_WINDOW {
+        if self.logged_in || self.started.elapsed() > PASSWORD_WINDOW {
             return None;
         }
         self.tail.push_str(&String::from_utf8_lossy(bytes));
+        // Looked for before the tail is cut: one big read can carry the marker
+        // and a screenful of output after it.
+        if self.tail.contains(AUTH_MARKER) {
+            self.logged_in = true;
+            self.saved = None;
+            self.tail.clear();
+            return None;
+        }
         if self.tail.len() > 400 {
             let cut = self.tail.len() - 300;
             let cut = (cut..self.tail.len())
@@ -264,12 +325,20 @@ impl PasswordWatch {
     }
 }
 
-/// ssh's login prompt: `user@host's password: ` (or `Password:` from
-/// keyboard-interactive). Not a key's "Enter passphrase for …", and not
-/// sudo's "[sudo] password for user:".
+/// ssh's own login prompts, which name the account: `user@host's password:`
+/// and, for keyboard-interactive, `(user@host) Password:`. A bare `Password:`
+/// (sudo on macOS), mysql's `Enter password:` or a key's "Enter passphrase for
+/// …" is never answered with a saved login password.
 pub(crate) fn looks_like_password_prompt(tail: &str) -> bool {
     let last = tail.rsplit(['\n', '\r']).next().unwrap_or(tail).trim_end();
-    last.len() < 160 && last.to_ascii_lowercase().ends_with("password:")
+    let lower = last.to_ascii_lowercase();
+    let Some(before) = lower.strip_suffix("password:") else {
+        return false;
+    };
+    let password_auth = before.ends_with("'s ") && before.contains('@');
+    let keyboard_interactive =
+        before.starts_with('(') && before.contains('@') && before.ends_with(") ");
+    last.len() < 160 && (password_auth || keyboard_interactive)
 }
 
 #[derive(Clone, Serialize)]
@@ -314,7 +383,7 @@ pub fn spawn(
         id,
         Session {
             master: pair.master,
-            writer,
+            input: input_queue(writer),
             killer,
         },
     );
@@ -329,8 +398,12 @@ pub fn spawn(
                 Ok(0) | Err(_) => break,
                 Ok(n) => {
                     if let Some(w) = watch.as_mut() {
+                        let was_logged_in = w.logged_in;
                         if let Some(action) = w.feed(&buf[..n]) {
+                            set_awaiting_login(&w.profile_id, true);
                             handle_prompt(&reader_app, id, w, action);
+                        } else if w.logged_in && !was_logged_in {
+                            set_awaiting_login(&w.profile_id, false);
                         }
                     }
                     if tx.send(buf[..n].to_vec()).is_err() {
@@ -338,6 +411,10 @@ pub fn spawn(
                     }
                 }
             }
+        }
+        // Gone without logging in (cancelled, refused): stop holding others back.
+        if let Some(w) = watch.filter(|w| !w.logged_in) {
+            set_awaiting_login(&w.profile_id, false);
         }
     });
 
@@ -418,9 +495,13 @@ mod prompt_tests {
     #[test]
     fn recognises_ssh_login_prompts_only() {
         assert!(looks_like_password_prompt("felix@home's password: "));
-        assert!(looks_like_password_prompt("Last login...\r\nPassword: "));
-        assert!(looks_like_password_prompt("(felix@home) Password:"));
+        assert!(looks_like_password_prompt(
+            "Last login...\r\n(felix@home) Password:"
+        ));
         // Not login passwords.
+        assert!(!looks_like_password_prompt("Password: "));
+        assert!(!looks_like_password_prompt("Password:"));
+        assert!(!looks_like_password_prompt("Enter password: "));
         assert!(!looks_like_password_prompt(
             "Enter passphrase for key '/Users/x/.ssh/id': "
         ));
@@ -459,10 +540,99 @@ mod prompt_tests {
     }
 
     #[test]
+    fn nothing_is_answered_after_ssh_reports_the_login() {
+        // Key login: the marker comes first, then the remote shell.
+        let mut w = PasswordWatch::new("p".into(), Some("hunter2".into()));
+        assert!(w.feed(AUTH_MARKER.as_bytes()).is_none());
+        // A nested ssh asks in exactly the same wording.
+        assert!(w
+            .feed(b"\r\n$ ssh other\r\nfelix@other's password: ")
+            .is_none());
+        assert!(w.saved.is_none());
+
+        // The marker buried in one large read, and split across two.
+        let mut big = PasswordWatch::new("p".into(), Some("x".into()));
+        let chunk = format!("{AUTH_MARKER}\n{}", "-".repeat(2000));
+        assert!(big.feed(chunk.as_bytes()).is_none());
+        assert!(big.feed(b"\r\nfelix@h's password: ").is_none());
+
+        let mut split = PasswordWatch::new("p".into(), Some("x".into()));
+        let (head, tail) = AUTH_MARKER.as_bytes().split_at(7);
+        assert!(split.feed(head).is_none());
+        assert!(split.feed(tail).is_none());
+        assert!(split.feed(b"\r\nfelix@h's password: ").is_none());
+    }
+
+    #[test]
     fn ordinary_output_is_ignored_and_the_window_closes() {
         let mut w = PasswordWatch::new("p".into(), Some("x".into()));
         assert!(w.feed("한글 출력 only\r\n$ ls".as_bytes()).is_none());
         w.started = Instant::now() - PASSWORD_WINDOW - Duration::from_secs(1);
         assert!(w.feed(b"felix@h's password: ").is_none());
+    }
+}
+
+#[cfg(test)]
+mod input_tests {
+    use super::*;
+
+    /// A session running `script`, registered the way `spawn` does it.
+    fn session(state: &PtyState, id: u32, script: &str) -> Box<dyn Read + Send> {
+        let pair = native_pty_system()
+            .openpty(PtySize {
+                rows: 24,
+                cols: 80,
+                pixel_width: 0,
+                pixel_height: 0,
+            })
+            .unwrap();
+        let mut command = CommandBuilder::new("sh");
+        command.args(["-c", script]);
+        let child = pair.slave.spawn_command(command).unwrap();
+        drop(pair.slave);
+        let reader = pair.master.try_clone_reader().unwrap();
+        let input = input_queue(pair.master.take_writer().unwrap());
+        state.sessions.lock().unwrap().insert(
+            id,
+            Session {
+                master: pair.master,
+                input,
+                killer: child.clone_killer(),
+            },
+        );
+        reader
+    }
+
+    /// Reads until `wanted` shows up.
+    fn expect(reader: &mut dyn Read, wanted: &str) {
+        let mut seen = String::new();
+        let mut buf = [0u8; 1024];
+        while !seen.contains(wanted) {
+            let n = reader.read(&mut buf).unwrap();
+            assert!(n > 0, "ended before {wanted:?}: {seen:?}");
+            seen.push_str(&String::from_utf8_lossy(&buf[..n]));
+        }
+    }
+
+    #[test]
+    fn a_program_that_does_not_read_holds_up_nobody_else() {
+        let state = Arc::new(PtyState::default());
+        let mut stuck = session(&state, 1, "stty raw -echo; echo ready; sleep 20");
+        let mut other = session(&state, 2, "read line; echo got:$line; sleep 20");
+        expect(&mut stuck, "ready");
+
+        // Far more than the pty holds: a direct write would block here.
+        let (done, finished) = mpsc::channel();
+        let writer = Arc::clone(&state);
+        thread::spawn(move || {
+            writer.write(1, &vec![b'x'; 4 << 20]).unwrap();
+            writer.write(2, b"hello\r").unwrap();
+            done.send(()).unwrap();
+        });
+        finished
+            .recv_timeout(Duration::from_secs(2))
+            .expect("write blocked");
+        expect(&mut other, "got:hello");
+        state.kill_all();
     }
 }

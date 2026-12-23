@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import ko from "./ko";
 import en from "./en";
+import { patchConfig } from "../ui/config";
 
 export type Locale = "ko" | "en";
 export const LOCALES: Locale[] = ["ko", "en"];
@@ -88,6 +89,5 @@ export async function loadLocale(): Promise<Locale> {
 
 export async function saveLocale(next: Locale): Promise<void> {
   setLocale(next);
-  const config = await invoke<ConfigLike>("store_get", { kind: "config" }).catch(() => ({}));
-  await invoke("store_put", { kind: "config", value: { ...config, locale: next } });
+  await patchConfig({ locale: next });
 }

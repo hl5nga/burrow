@@ -60,9 +60,6 @@ const en: Loose<typeof ko> = {
     connectTitle: "Connect to {{host}}",
     newTitle: "New command",
     untitled: "Command",
-    sshProfileHint:
-      "SSH profile — connecting applies the remote zsh hooks, and commands run remotely are tracked separately.",
-    shellHint: "Shell command — runs directly from the ⌘K palette and the frequent-commands panel.",
     type: "Type",
     typeShell: "Shell command",
     typeSshProfile: "SSH profile",
@@ -72,12 +69,10 @@ const en: Loose<typeof ko> = {
       sshHost: {
         label: "SSH host",
         placeholder: "e.g. user@home-laptop.tailnet.ts.net",
-        hint: 'Can\'t connect while the remote laptop is asleep. Turn on System Settings › Battery › Options › "Wake for network access" there, or run caffeinate -s.',
       },
       sshUser: {
         label: "User",
         placeholder: "Empty = this Mac's user name",
-        hint: "You can also write user@ in the host; this field wins.",
       },
       sshPort: {
         label: "Port",
@@ -86,17 +81,15 @@ const en: Loose<typeof ko> = {
       tmuxSession: {
         label: "tmux session",
         placeholder: "Leave blank to connect without tmux",
-        hint: "Connecting automatically reattaches to a tmux session with this name",
       },
       vpnPreConnect: {
         label: "Pre-connect VPN command",
         placeholder: 'e.g. scutil --nc start "Work VPN"',
-        hint: 'Only if set — runs on this Mac when the host is unreachable. e.g. tailscale up · scutil --nc start "Work VPN" · wg-quick up home (commands needing sudo won\'t work)',
       },
       vpnPostDisconnect: {
         label: "VPN disconnect command",
         placeholder: 'e.g. scutil --nc stop "Work VPN"',
-        hint: "Leave blank and Burrow never turns the VPN off itself. Fill it in and it runs automatically once no tab is using this VPN anymore (closing a tab or quitting Burrow).",
+        hint: "Runs when its last tab closes. Empty = VPN stays on.",
       },
       description: { label: "Description" },
     },
@@ -116,17 +109,13 @@ const en: Loose<typeof ko> = {
       unknownNetwork: "Can't identify this network's gateway (offline, or routed through a VPN)",
       alreadyAdded: "This network is already registered",
       homeName: "Home ({{gateway}})",
-      hintWithNetworks:
-        "On these networks, connections skip the VPN step; on any other network the VPN command always runs first. (Identified by gateway address — macOS doesn't expose the Wi-Fi network name to apps.)",
-      hintEmpty:
-        "Without any registered, the VPN command only runs when the host is unreachable. An outside network that happens to share the same address range (e.g. 192.168.1.x) could be misdetected, so registering one at home is recommended.",
+      hint: "No VPN on these networks.",
     },
     transport: {
       label: "Transport",
-      auto: "Automatic (Mosh if the remote has mosh-server)",
+      auto: "Automatic",
       ssh: "SSH",
       mosh: "Mosh",
-      hint: "Mosh keeps the session alive across Wi-Fi changes or brief drops. This Mac needs mosh too (brew install mosh).",
     },
     saveFailed: "Couldn't save: {{error}}",
     saved: "Saved '{{name}}'",
@@ -134,11 +123,9 @@ const en: Loose<typeof ko> = {
     tmuxTag: "tmux · {{session}}",
     password: {
       label: "Password",
-      saved: "Saved in the Keychain — typed automatically when you connect",
-      none: "No saved password — a prompt appears when you connect, with an option to save it",
+      saved: "Saved in the Keychain",
       clear: "Delete saved password",
       cleared: "Saved password deleted",
-      hint: "Key login (ssh-copy-id) needs no password and is safer.",
     },
     validation: {
       commandRequired: "Enter the command to run",
@@ -229,7 +216,6 @@ const en: Loose<typeof ko> = {
       fileBrowser: "File browser panel",
       draftEditor: "Draft prompt editor",
       askAi: "Ask AI for a command",
-      inputLanguage: "Switch input language (Korean/English)",
       newTab: "New tab",
       closeTab: "Close tab",
       nextTab: "Next tab",
@@ -239,8 +225,6 @@ const en: Loose<typeof ko> = {
     },
     toggles: {
       copyOnSelect: "Copy on mouse selection",
-      globalLanguage: "Language switch shortcut works in other apps too",
-      globalLanguageFailed: "Could not register the system-wide shortcut: {error}",
     },
     panel: {
       title: "Keyboard shortcuts",
@@ -470,8 +454,9 @@ const en: Loose<typeof ko> = {
     ask: "Ask AI (Enter)",
     explain: "Explain this screen",
     explainHint: "Explains what is on the screen (especially errors) and suggests fixes",
-    thinking: "Asking {provider}…",
-    noKey: "No {provider} API key yet. Add one in Settings.",
+    thinking: "Asking {{provider}}…",
+    noKey: "No {{provider}} API key yet. Add one in Settings.",
+    rulesFailed: "Could not read the masking rules, so nothing was sent",
     badReply: "Could not understand the AI's answer. Try again.",
     passwordPrompt: "A password prompt is showing, so the screen was not sent",
     sentSummary: "Show what was sent",
@@ -484,7 +469,7 @@ const en: Loose<typeof ko> = {
     risk: { medium: "Caution", high: "Risky" },
     consentTitle: "Send screen text to the AI?",
     consentBody:
-      "For better suggestions, recent terminal text is sent to {provider}. Text matching your secret patterns (tokens, keys…) is masked first, and password prompts are never sent. You can turn this off in Settings at any time.",
+      "For better suggestions, recent terminal text is sent to {{provider}}. Text matching your secret patterns (tokens, keys…) is masked first, and password prompts are never sent. You can turn this off in Settings at any time.",
     consentYes: "Agree and send",
     consentNo: "Cancel",
     settings: {
@@ -492,12 +477,12 @@ const en: Loose<typeof ko> = {
       open: "AI settings",
       provider: "Provider",
       model: "Model",
-      key: "{provider} API key",
+      key: "{{provider}} API key",
       keySaved: "Saved in the Keychain ✓",
       keyClear: "Remove",
       keySave: "Save",
       keyPlaceholder: "Paste the API key",
-      keyFailed: "Could not save the key: {error}",
+      keyFailed: "Could not save the key: {{error}}",
       keyHint:
         "The key is kept only in the Mac's Keychain, never in Burrow's files. Leave the model empty for the default.",
       includeScreen: "Include terminal screen text in requests (secret patterns masked)",
@@ -505,9 +490,6 @@ const en: Loose<typeof ko> = {
     },
   },
   draft: {
-    langHint: "Input language · click or press {key} to switch Korean/English",
-    langHintPlain: "Input language · click to switch Korean/English",
-    langFailed: "Could not switch the input language: {error}",
     title: "Draft",
     plusTitle: "Open the Draft prompt editor",
     chipFilled: "Slot {{n}}: {{text}} — click: open · ⌥-click: send now",
@@ -574,6 +556,11 @@ const en: Loose<typeof ko> = {
     saving: "Saving…",
     saved: "Saved",
     saveFailed: "Couldn't save: {{error}}",
+    changedTitle: "The file changed meanwhile",
+    changedBody: "It was edited elsewhere after you opened it. Overwriting loses that change.",
+    changedStatus: "Not saved",
+    overwrite: "Overwrite",
+    notUtf8: "Not UTF-8, so read-only",
     discardTitle: "Discard your changes?",
     discardBody: "The edits to this document haven't been saved.",
     keepEditing: "Keep editing",
@@ -709,6 +696,8 @@ const en: Loose<typeof ko> = {
     countSuffix: " ({{count}})",
     notifyWaitingTitle: "{{tool}} · awaiting approval",
     visiblePaneSuffix: " · visible pane",
+    stale: "Last known state (checking the connection)",
+    staleSuffix: " · checking connection",
     modelHint:
       "Install the Claude Code hook from the usage chip at the top to see each window's model and effort here (Claude Code windows only).",
     emptyDashboard:

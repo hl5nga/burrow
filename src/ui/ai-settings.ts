@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { patchConfig } from "./config";
 
 export type Provider = "claude" | "gemini";
 export const PROVIDERS: Provider[] = ["claude", "gemini"];
@@ -54,18 +55,13 @@ export async function loadAiSettings(): Promise<void> {
 
 export async function saveAiSettings(patch: Partial<AiSettings>): Promise<void> {
   Object.assign(ai, patch);
-  const config = await invoke<Config>("store_get", { kind: "config" }).catch(() => ({}));
-  await invoke("store_put", {
-    kind: "config",
-    value: {
-      ...config,
-      aiProvider: ai.provider,
-      aiModelClaude: ai.modelClaude,
-      aiModelGemini: ai.modelGemini,
-      aiIncludeScreen: ai.includeScreen,
-      aiScreenLines: ai.screenLines,
-      aiConsented: ai.consented,
-    },
+  await patchConfig({
+    aiProvider: ai.provider,
+    aiModelClaude: ai.modelClaude,
+    aiModelGemini: ai.modelGemini,
+    aiIncludeScreen: ai.includeScreen,
+    aiScreenLines: ai.screenLines,
+    aiConsented: ai.consented,
   });
 }
 

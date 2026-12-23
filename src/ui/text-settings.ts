@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { patchConfig } from "./config.ts";
 
 /**
  * Font size levels 1 (smallest) .. 5 (largest); index 0 = level 1. Shifted
@@ -68,6 +69,5 @@ export async function loadTextSettings(): Promise<TextSettings> {
 export async function saveTextSettings(settings: TextSettings): Promise<void> {
   current.fontLevel = settings.fontLevel;
   current.lineLevel = settings.lineLevel;
-  const config = await invoke<ConfigLike>("store_get", { kind: "config" }).catch(() => ({}));
-  await invoke("store_put", { kind: "config", value: { ...config, ...settings } });
+  await patchConfig({ fontLevel: settings.fontLevel, lineLevel: settings.lineLevel });
 }

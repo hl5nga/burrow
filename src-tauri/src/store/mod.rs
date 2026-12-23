@@ -36,6 +36,8 @@ pub struct Store {
     stats_dirty: AtomicBool,
     recoveries: Mutex<Vec<Recovery>>,
     tmp_counter: AtomicU64,
+    /// Held while config.json is read, changed and written back.
+    config_lock: Mutex<()>,
 }
 
 pub fn default_root() -> PathBuf {
@@ -57,6 +59,7 @@ impl Store {
             stats_dirty: AtomicBool::new(false),
             recoveries: Mutex::new(Vec::new()),
             tmp_counter: AtomicU64::new(0),
+            config_lock: Mutex::new(()),
         };
         store.remove_stale_temp_files();
         *store.stats.lock().unwrap() = store.load::<StatsFile>();
@@ -152,6 +155,23 @@ impl Store {
             let _ = fs::remove_file(&tmp);
         }
         result
+    }
+
+    /// Changes only the settings named in `patch`, leaving the rest as they are
+    /// on disk. An unknown name is an error rather than silently dropped.
+    pub fn patch_config(&self, patch: serde_json::Map<String, Value>) -> Result<(), String> {
+        let _guard = self.config_lock.lock().unwrap();
+        let mut merged =
+            serde_json::to_value(self.load::<ConfigFile>()).map_err(|e| e.to_string())?;
+        let fields = merged.as_object_mut().ok_or("config is not an object")?;
+        for (key, value) in patch {
+            let slot = fields
+                .get_mut(&key)
+                .ok_or_else(|| format!("unknown setting: {key}"))?;
+            *slot = value;
+        }
+        let config: ConfigFile = serde_json::from_value(merged).map_err(|e| e.to_string())?;
+        self.save(&config).map_err(|e| e.to_string())
     }
 
     pub fn update_stats(&self, f: impl FnOnce(&mut StatsFile)) {
@@ -277,6 +297,14 @@ pub fn store_put(
         crate::guardrails::write_local(&store).map_err(|e| e.to_string())?;
     }
     Ok(())
+}
+
+#[tauri::command]
+pub fn config_patch(
+    store: tauri::State<'_, Arc<Store>>,
+    patch: serde_json::Map<String, Value>,
+) -> Result<(), String> {
+    store.patch_config(patch)
 }
 
 /// Every action's built-in binding; files from older builds lack newer actions.

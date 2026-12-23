@@ -52,9 +52,6 @@ export default {
     connectTitle: "{{host}}에 접속",
     newTitle: "새 명령어 등록",
     untitled: "명령어",
-    sshProfileHint:
-      "SSH 프로필 — 접속하면 원격 zsh 훅이 적용되고, 원격에서 쓴 명령도 따로 집계됩니다.",
-    shellHint: "쉘 명령 — ⌘K 팔레트와 자주 쓰는 명령어 패널에서 바로 실행됩니다.",
     type: "타입",
     typeShell: "쉘 명령어",
     typeSshProfile: "SSH 프로필",
@@ -64,12 +61,10 @@ export default {
       sshHost: {
         label: "SSH 호스트",
         placeholder: "예: user@home-laptop.tailnet.ts.net",
-        hint: "원격 노트북이 잠들면 접속할 수 없습니다. 그쪽에서 시스템 설정 › 배터리 › 옵션의 '네트워크 접근 시 깨우기'를 켜거나 caffeinate -s를 실행해 두세요",
       },
       sshUser: {
         label: "아이디 (User)",
         placeholder: "비워 두면 이 Mac의 사용자 이름",
-        hint: "호스트에 user@ 로 적어도 되지만, 여기에 적은 값이 우선합니다.",
       },
       sshPort: {
         label: "포트 (Port)",
@@ -78,17 +73,15 @@ export default {
       tmuxSession: {
         label: "tmux 세션",
         placeholder: "비워 두면 tmux 없이 접속",
-        hint: "접속하면 이 이름의 tmux 세션에 자동으로 다시 붙습니다",
       },
       vpnPreConnect: {
         label: "접속 전 VPN 명령",
         placeholder: '예: scutil --nc start "회사 VPN"',
-        hint: '적어 둔 경우에만, 호스트에 닿지 않을 때 이 Mac에서 실행합니다. 예: tailscale up · scutil --nc start "회사 VPN" · wg-quick up home (sudo가 필요한 명령은 안 됩니다)',
       },
       vpnPostDisconnect: {
         label: "연결 종료 시 VPN 끄기 명령",
         placeholder: '예: scutil --nc stop "회사 VPN"',
-        hint: "비워 두면 Burrow가 VPN을 스스로 끄지 않습니다. 채워두면, 이 VPN을 쓰는 탭이 하나도 안 남았을 때(탭을 닫거나 Burrow를 종료할 때) 자동으로 실행합니다.",
+        hint: "탭이 모두 닫히면 실행. 비우면 VPN 유지",
       },
       description: { label: "설명" },
     },
@@ -107,17 +100,13 @@ export default {
       unknownNetwork: "지금 네트워크의 공유기를 알 수 없습니다 (오프라인이거나 VPN 경로)",
       alreadyAdded: "이미 등록된 네트워크입니다",
       homeName: "집 ({{gateway}})",
-      hintWithNetworks:
-        "이 네트워크에서는 VPN 없이 바로 접속하고, 다른 네트워크에서는 접속 전에 항상 VPN 명령을 실행합니다. (공유기 주소로 알아봅니다 — macOS는 Wi-Fi 이름을 앱에 알려 주지 않습니다)",
-      hintEmpty:
-        "등록하지 않으면 호스트에 닿지 않을 때만 VPN 명령을 실행합니다. 밖의 네트워크가 우연히 같은 주소 대역(예: 192.168.1.x)이면 잘못 판단할 수 있어, 집에서 한 번 등록해 두는 것을 권장합니다.",
+      hint: "등록한 네트워크에서는 VPN 생략",
     },
     transport: {
       label: "전송 방식",
-      auto: "자동 (원격에 mosh-server가 있으면 Mosh)",
+      auto: "자동",
       ssh: "SSH",
       mosh: "Mosh",
-      hint: "Mosh는 Wi-Fi가 바뀌거나 잠깐 끊겨도 세션이 유지됩니다. 이 Mac에도 mosh가 있어야 합니다 (brew install mosh)",
     },
     saveFailed: "저장하지 못했습니다: {{error}}",
     saved: "'{{name}}' 저장됨",
@@ -125,11 +114,9 @@ export default {
     tmuxTag: "tmux · {{session}}",
     password: {
       label: "비밀번호",
-      saved: "키체인에 저장되어 있습니다 — 접속할 때 자동으로 입력됩니다",
-      none: "저장된 비밀번호 없음 — 접속할 때 입력창이 뜨고, 저장할지 고를 수 있습니다",
+      saved: "키체인에 저장됨",
       clear: "저장된 비밀번호 지우기",
       cleared: "저장된 비밀번호를 지웠습니다",
-      hint: "키 로그인(ssh-copy-id)을 쓰면 비밀번호가 필요 없고 더 안전합니다.",
     },
     validation: {
       commandRequired: "실행할 명령을 입력하세요",
@@ -220,7 +207,6 @@ export default {
       fileBrowser: "파일 탐색 패널",
       draftEditor: "Draft 프롬프트 에디터",
       askAi: "AI에게 명령어 물어보기",
-      inputLanguage: "입력 언어 한/영 전환",
       newTab: "새 탭",
       closeTab: "탭 닫기",
       nextTab: "다음 탭",
@@ -230,8 +216,6 @@ export default {
     },
     toggles: {
       copyOnSelect: "마우스로 선택하면 바로 복사",
-      globalLanguage: "다른 앱에서도 한/영 전환 단축키 사용",
-      globalLanguageFailed: "전역 단축키를 등록하지 못했습니다: {error}",
     },
     panel: {
       title: "단축키",
@@ -452,8 +436,9 @@ export default {
     ask: "AI에게 물어보기 (Enter)",
     explain: "이 화면 설명",
     explainHint: "지금 화면의 내용(특히 오류)을 설명하고 해결 명령을 알려 줍니다",
-    thinking: "{provider}에게 묻는 중…",
-    noKey: "{provider} API 키가 없습니다. 설정에서 키를 입력하세요.",
+    thinking: "{{provider}}에게 묻는 중…",
+    noKey: "{{provider}} API 키가 없습니다. 설정에서 키를 입력하세요.",
+    rulesFailed: "비밀 값 가리기 규칙을 읽지 못해 보내지 않았습니다",
     badReply: "AI 답변을 이해하지 못했습니다. 다시 시도해 보세요.",
     passwordPrompt: "비밀번호 입력 화면이라 화면 내용은 보내지 않았습니다",
     sentSummary: "보낸 내용 보기",
@@ -466,7 +451,7 @@ export default {
     risk: { medium: "주의", high: "위험" },
     consentTitle: "화면 내용을 AI에 보낼까요?",
     consentBody:
-      "더 정확한 추천을 위해 터미널 화면의 최근 내용이 {provider}로 전송됩니다. 설정에 등록한 비밀 패턴(토큰, 키 등)은 가려서 보내고, 비밀번호 입력 화면은 보내지 않습니다. 설정에서 언제든 끌 수 있습니다.",
+      "더 정확한 추천을 위해 터미널 화면의 최근 내용이 {{provider}}로 전송됩니다. 설정에 등록한 비밀 패턴(토큰, 키 등)은 가려서 보내고, 비밀번호 입력 화면은 보내지 않습니다. 설정에서 언제든 끌 수 있습니다.",
     consentYes: "동의하고 보내기",
     consentNo: "취소",
     settings: {
@@ -474,12 +459,12 @@ export default {
       open: "AI 설정",
       provider: "제공자",
       model: "모델",
-      key: "{provider} API 키",
+      key: "{{provider}} API 키",
       keySaved: "키체인에 저장됨 ✓",
       keyClear: "삭제",
       keySave: "저장",
       keyPlaceholder: "API 키 붙여넣기",
-      keyFailed: "키를 저장하지 못했습니다: {error}",
+      keyFailed: "키를 저장하지 못했습니다: {{error}}",
       keyHint:
         "키는 맥 키체인에만 저장되고 Burrow 설정 파일에는 남지 않습니다. 모델을 비우면 기본 모델을 씁니다.",
       includeScreen: "요청에 터미널 화면 내용 포함 (비밀 패턴은 가림)",
@@ -487,9 +472,6 @@ export default {
     },
   },
   draft: {
-    langHint: "입력 언어 · 클릭하거나 {key}로 한/영 전환",
-    langHintPlain: "입력 언어 · 클릭하면 한/영 전환",
-    langFailed: "입력 언어를 바꾸지 못했습니다: {error}",
     title: "Draft",
     plusTitle: "Draft 프롬프트 에디터 열기",
     chipFilled: "슬롯 {{n}}: {{text}} — 클릭: 열기 · ⌥클릭: 바로 보내기",
@@ -553,6 +535,11 @@ export default {
     saving: "저장 중…",
     saved: "저장했습니다",
     saveFailed: "저장하지 못했습니다: {{error}}",
+    changedTitle: "파일이 그사이 바뀌었습니다",
+    changedBody: "열어 둔 뒤에 다른 곳에서 이 파일을 고쳤습니다. 덮어쓰면 그 수정이 사라집니다.",
+    changedStatus: "저장하지 않았습니다",
+    overwrite: "덮어쓰기",
+    notUtf8: "UTF-8이 아니라서 읽기 전용",
     discardTitle: "변경 내용을 버릴까요?",
     discardBody: "이 문서의 수정 내용이 아직 저장되지 않았습니다.",
     keepEditing: "계속 편집",
@@ -686,6 +673,8 @@ export default {
     countSuffix: " ({{count}}개)",
     notifyWaitingTitle: "{{tool}} · 승인 대기",
     visiblePaneSuffix: " · 보이는 pane",
+    stale: "마지막으로 확인한 상태입니다 (연결 확인 중)",
+    staleSuffix: " · 연결 확인 중",
     modelHint:
       "모델·effort는 상단 사용량 칩에서 Claude Code 연동을 설치하면 이 창에도 표시됩니다 (Claude Code 창만 지원).",
     emptyDashboard:

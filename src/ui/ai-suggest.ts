@@ -5,9 +5,8 @@ import {
   atPasswordPrompt,
   buildPrompt,
   EXPLAIN_REQUEST,
-  maskSecrets,
+  prepareScreen,
   parseReply,
-  trimScreen,
   type Reply,
   type SecretRule,
   type Suggestion,
@@ -123,20 +122,25 @@ export class AiSuggest {
     this.status.hidden = !text;
   }
 
-  /** The screen the model gets: trimmed, masked, and none at a password prompt. */
-  private async screenFor(session: TerminalSession | undefined): Promise<string> {
+  /**
+   * The screen the model gets: masked, trimmed, and none at a password prompt.
+   * Undefined when the user's masking rules can't be read: nothing is sent then.
+   */
+  private async screenFor(session: TerminalSession | undefined): Promise<string | undefined> {
     if (!ai.includeScreen || !session) return "";
     const raw = session.contextText(ai.screenLines);
     if (atPasswordPrompt(raw)) {
       showToast(t("ai.passwordPrompt"));
       return "";
     }
-    const rules = await invoke<{ patterns: SecretRule[] }>("store_get", {
-      kind: "secrets-patterns",
-    })
-      .then((file) => file.patterns)
-      .catch(() => [] as SecretRule[]);
-    return maskSecrets(trimScreen(raw, ai.screenLines), rules);
+    let rules: SecretRule[];
+    try {
+      rules = (await invoke<{ patterns: SecretRule[] }>("store_get", { kind: "secrets-patterns" }))
+        .patterns;
+    } catch {
+      return undefined;
+    }
+    return prepareScreen(raw, ai.screenLines, rules);
   }
 
   /** First use with screen text: the user must know it leaves the Mac. */
@@ -168,6 +172,10 @@ export class AiSuggest {
 
     const session = this.deps.getSession();
     const screen = await this.screenFor(session);
+    if (screen === undefined) {
+      this.setStatus(t("ai.rulesFailed"), "error");
+      return;
+    }
     const context = session?.context();
     const host = context?.host ?? "local";
     const { system, user } = buildPrompt({

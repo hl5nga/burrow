@@ -266,6 +266,11 @@
   background: color-mix(in srgb, var(--text-hi) 6%, transparent);
 }
 
+/* display:flex above would otherwise keep it in a narrow window. */
+.panel-pin[hidden] {
+  display: none;
+}
+
 .panel-pin.pinned {
   color: var(--amber);
   transform: none;

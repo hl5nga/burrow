@@ -193,6 +193,7 @@
   /* Its own auto margin (not just riding on .transport's) so it still lands
      at the right edge when .transport is hidden (no SSH connection). */
   margin-left: auto;
+  flex-shrink: 0;
   padding: 0 2px;
   font-family: var(--ui);
   font-size: 13px;
@@ -238,6 +239,11 @@
 
 .agent-chip.none {
   opacity: 0.8;
+}
+
+/* The host missed its last poll: this is what it showed before. */
+.agent-chip.stale {
+  opacity: 0.45;
 }
 
 /* 에러는 오렌지·그레이와 구분되어야 눈에 띄므로 빨강을 유지한다. */

@@ -182,6 +182,12 @@
   gap: 8px;
 }
 
+/* display:flex above would otherwise leave the viewing buttons up while
+   editing, where "edit" or "path to terminal" throws the changes away. */
+.viewer-actions[hidden] {
+  display: none;
+}
+
 .viewer-body {
   flex: 1;
   min-height: 0;

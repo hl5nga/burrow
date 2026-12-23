@@ -4,6 +4,7 @@ import type { AiSuggest } from "./ai-suggest";
 import { t, onLocaleChange } from "../i18n";
 import { showToast } from "./toast";
 import type { TaskPanel } from "./task-panel";
+import { patchConfig } from "./config";
 
 type Scope = "dir" | "host" | "all";
 type View = "commands" | "tasks";
@@ -42,6 +43,8 @@ interface Config {
   frequentPanelWidth: number;
 }
 
+/** Below this width the panel only floats over the terminal. */
+const NARROW_WINDOW = "(max-width: 1099px)";
 const DEFAULT_WIDTH = 300;
 const MIN_WIDTH = 240;
 
@@ -97,6 +100,9 @@ export class FrequentPanel {
   private open = true;
   /** Unpinned, but the rail was clicked: the panel floats over the terminal. */
   private peeking = false;
+  /** What the user chose; a narrow window folds the panel away regardless. */
+  private pinned = true;
+  private readonly narrow = window.matchMedia(NARROW_WINDOW);
   private readonly pin = el("button", "panel-pin");
   private readonly railHotkey = el("span", "rail-hotkey", t("frequentPanel.hotkey"));
   private hotkey = "";
@@ -149,6 +155,7 @@ export class FrequentPanel {
 
     host.append(this.element, this.rail);
     this.updateTabs();
+    this.narrow.addEventListener("change", () => this.applyOpen(this.pinned));
 
     // Lives for the app's lifetime (a top-level singleton, see main.ts), so
     // this subscription is never unsubscribed — same as command-manager.ts.
@@ -296,11 +303,7 @@ export class FrequentPanel {
 
   private saveWidth() {
     const width = Math.round(this.element.getBoundingClientRect().width);
-    invoke<Config>("store_get", { kind: "config" })
-      .then((config) =>
-        invoke("store_put", { kind: "config", value: { ...config, frequentPanelWidth: width } }),
-      )
-      .catch(() => {});
+    patchConfig({ frequentPanelWidth: width }).catch(() => {});
   }
 
   async init() {
@@ -545,8 +548,7 @@ export class FrequentPanel {
 
   private async setThreshold(value: number) {
     const next = Math.min(MAX_THRESHOLD, Math.max(1, value));
-    const config = await invoke<Config>("store_get", { kind: "config" });
-    await invoke("store_put", { kind: "config", value: { ...config, promotionThreshold: next } });
+    await patchConfig({ promotionThreshold: next });
     await this.refresh();
   }
 
@@ -562,9 +564,7 @@ export class FrequentPanel {
 
   private setOpen(open: boolean, focus: boolean) {
     this.applyOpen(open);
-    invoke<Config>("store_get", { kind: "config" }).then((config) =>
-      invoke("store_put", { kind: "config", value: { ...config, frequentPanelOpen: open } }),
-    );
+    void patchConfig({ frequentPanelOpen: open }).catch(() => {});
     if (open) {
       void this.refresh();
       if (focus) this.element.focus();
@@ -573,7 +573,10 @@ export class FrequentPanel {
     }
   }
 
-  private applyOpen(open: boolean) {
+  private applyOpen(pinned: boolean) {
+    this.pinned = pinned;
+    const open = pinned && !this.narrow.matches;
+    this.pin.hidden = this.narrow.matches;
     this.open = open;
     this.peeking = false;
     this.element.classList.remove("peek");

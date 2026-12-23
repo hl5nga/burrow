@@ -23,7 +23,7 @@ interface Entry {
 }
 
 type FileContent =
-  | { kind: "text"; text: string; size: number }
+  | { kind: "text"; text: string; size: number; utf8: boolean }
   | { kind: "tooLarge"; size: number }
   | { kind: "binary"; size: number };
 
@@ -247,6 +247,7 @@ export class FileBrowser {
   // ---------- viewer ----------
 
   private async open(path: string, name: string) {
+    if (this.guard && !(await this.guard())) return;
     const target = this.target;
     if (!target) return;
     const box = el("div", "viewer");
@@ -354,34 +355,57 @@ export class FileBrowser {
         show();
       });
     }
-    if (isEditable(lower)) button(t("fileBrowser.edit"), () => startEdit());
+    if (isEditable(lower)) {
+      if (content.utf8) button(t("fileBrowser.edit"), () => startEdit());
+      else actions.append(el("span", "viewer-edit-status", t("fileBrowser.notUtf8")));
+    }
     button(t("fileBrowser.close"), () => void this.requestClose());
     show();
 
     const startEdit = () => {
       const area = el("textarea", "viewer-edit");
+      // A textarea turns CRLF into LF: compare in that form, save in the file's.
+      const crlf = text.includes("\r\n");
+      const opened = text.replace(/\r\n?/g, "\n");
       area.value = text;
       area.spellcheck = false;
       const bar = el("div", "viewer-actions");
       const status = el("span", "viewer-edit-status");
-      const dirty = () => area.value !== text;
+      const dirty = () => area.value !== opened;
       const leave = () => {
         this.guard = undefined;
         bar.remove();
         actions.hidden = false;
         show();
       };
-      const save = async () => {
+      const save = async (overwrite = false) => {
         if (!dirty()) return;
         saveButton.disabled = true;
         status.textContent = t("fileBrowser.saving");
+        const next = crlf ? area.value.replace(/\n/g, "\r\n") : area.value;
         try {
-          await invoke("fs_write", {
+          const outcome = await invoke<"saved" | "changed">("fs_write", {
             profileId: target.profileId ?? null,
             path,
-            text: area.value,
+            text: next,
+            expected: overwrite ? null : text,
           });
-          text = area.value;
+          if (outcome === "changed") {
+            saveButton.disabled = false;
+            status.textContent = t("fileBrowser.changedStatus");
+            const choice = await chooseDialog(
+              t("fileBrowser.changedTitle"),
+              [t("fileBrowser.changedBody")],
+              [
+                { value: "keep", label: t("fileBrowser.keepEditing"), kind: "primary" },
+                { value: "overwrite", label: t("fileBrowser.overwrite"), kind: "danger" },
+              ],
+            );
+            if (choice === "overwrite") await save(true);
+            else area.focus();
+            return;
+          }
+          text = next;
           status.textContent = "";
           showToast(t("fileBrowser.saved"));
           leave();
@@ -402,10 +426,11 @@ export class FileBrowser {
           );
           if (choice !== "discard") {
             area.focus();
-            return;
+            return false;
           }
         }
         leave();
+        return true;
       };
       const saveButton = el("button", "btn", t("fileBrowser.save"));
       saveButton.type = "button";
@@ -420,10 +445,7 @@ export class FileBrowser {
           void save();
         }
       });
-      this.guard = async () => {
-        await cancel();
-        return false;
-      };
+      this.guard = cancel;
       actions.hidden = true;
       head.append(bar);
       body.replaceChildren(area);
@@ -431,7 +453,9 @@ export class FileBrowser {
     };
   }
 
-  /** Set while a document is being edited: Escape / click-outside go through it. */
+  /** Set while a document is being edited: ends the edit, asking first if there
+   * are changes; false if the user keeps editing. Escape, click-outside and
+   * opening another file go through it. */
   private guard: (() => Promise<boolean>) | undefined;
 
   private async requestClose() {

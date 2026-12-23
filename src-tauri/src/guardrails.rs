@@ -199,7 +199,14 @@ pub fn remote_sync_guardrails(
         zsh_rules(&file),
         claude_hook(&file)
     );
-    remote::side_command(&store, &profile, "sh -s", Some(script.as_bytes())).map(|_| ())
+    remote::side_command(
+        &store,
+        &profile,
+        "sh -s",
+        Some(script.as_bytes()),
+        remote::ACTION_LIMIT,
+    )
+    .map(|_| ())
 }
 
 // ---------- installing the Claude Code hook ----------
@@ -339,7 +346,13 @@ pub fn claude_hook_install(
                  printf 'burrow:home:%s\\n' \"$HOME\"\n\
                  if [ -f {settings_dir}/settings.json ]; then echo burrow:settings; cat {settings_dir}/settings.json; fi\n"
             );
-            let out = remote::side_command(&store, &profile, "sh -s", Some(read.as_bytes()))?;
+            let out = remote::side_command(
+                &store,
+                &profile,
+                "sh -s",
+                Some(read.as_bytes()),
+                remote::ACTION_LIMIT,
+            )?;
             let home = out
                 .lines()
                 .find_map(|l| l.strip_prefix("burrow:home:"))
@@ -366,7 +379,13 @@ pub fn claude_hook_install(
                      cat > \"$d/settings.json.tmp\" <<'BURROW_EOF'\n{text}\nBURROW_EOF\n\
                      mv \"$d/settings.json.tmp\" \"$d/settings.json\"\n"
                 );
-                remote::side_command(&store, &profile, "sh -s", Some(write.as_bytes()))?;
+                remote::side_command(
+                    &store,
+                    &profile,
+                    "sh -s",
+                    Some(write.as_bytes()),
+                    remote::ACTION_LIMIT,
+                )?;
             }
             Ok(InstallResult {
                 settings: shown,

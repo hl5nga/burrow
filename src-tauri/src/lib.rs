@@ -6,7 +6,6 @@ mod events;
 mod files;
 mod guardrails;
 mod hooks;
-mod input_source;
 mod menu;
 mod network;
 mod pty;
@@ -44,6 +43,7 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
         pty::pty_kill,
         store::store_get,
         store::store_put,
+        store::config_patch,
         store::store_take_recoveries,
         store::keybinding_defaults,
         stats::stats_record,
@@ -59,9 +59,6 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
         ai::ai_key_set,
         ai::ai_key_clear,
         ai::ai_complete,
-        input_source::input_source_get,
-        input_source::input_source_toggle,
-        input_source::global_language_hotkey,
         usage::usage_sample,
         secret::ssh_password_saved,
         secret::ssh_password_clear,
@@ -109,6 +106,7 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
         pty::pty_kill,
         store::store_get,
         store::store_put,
+        store::config_patch,
         store::store_take_recoveries,
         store::keybinding_defaults,
         stats::stats_record,
@@ -124,9 +122,6 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
         ai::ai_key_set,
         ai::ai_key_clear,
         ai::ai_complete,
-        input_source::input_source_get,
-        input_source::input_source_toggle,
-        input_source::global_language_hotkey,
         usage::usage_sample,
         secret::ssh_password_saved,
         secret::ssh_password_clear,
@@ -168,7 +163,6 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
-        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_notification::init())
         .manage(pty::PtyState::default())
         .manage(events::EventStreams::default())

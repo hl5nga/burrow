@@ -633,7 +633,7 @@ export class TaskPanel {
       const targets = await this.agents.targetsFor(profileId, session);
       return new Map(targets.map((x) => [x.paneId, x.state === "none" ? undefined : x.state]));
     } catch {
-      return new Map<string, string | undefined>();
+      return null; // Unreachable: keep what was last seen.
     }
   }
 
@@ -648,7 +648,21 @@ export class TaskPanel {
   }
 
   private async followTasks() {
-    const fetched = new Map<string, Map<string, string | undefined>>();
+    // Hosts are read at the same time, so a slow one only costs its own limit.
+    const fetched = new Map<string, ReturnType<TaskPanel["statesFor"]>>();
+    for (const task of this.file.tasks) {
+      const last = task.assignments[task.assignments.length - 1];
+      const project = this.file.projects.find((p) => p.id === task.projectId);
+      if (task.status !== "doing" || !last || !project?.profileId) continue;
+      // Only hosts with an open tab are contacted; others keep what was seen.
+      if (this.agents.stateOf(project.profileId, last.paneId) !== undefined) continue;
+      if (!this.agents.isConnected(project.profileId)) continue;
+      const key = `${project.profileId} ${project.tmuxSession ?? ""}`;
+      if (!fetched.has(key)) {
+        fetched.set(key, this.statesFor(project.profileId, project.tmuxSession));
+      }
+    }
+    await Promise.all(fetched.values());
     let changed = false;
     for (const task of this.file.tasks) {
       if (task.status !== "doing") continue;
@@ -657,11 +671,9 @@ export class TaskPanel {
       if (!last || !project?.profileId) continue;
       let state: string | undefined = this.agents.stateOf(project.profileId, last.paneId);
       if (state === undefined) {
-        const key = `${project.profileId} ${project.tmuxSession ?? ""}`;
-        if (!fetched.has(key)) {
-          fetched.set(key, await this.statesFor(project.profileId, project.tmuxSession));
-        }
-        state = fetched.get(key)?.get(last.paneId);
+        const states = await fetched.get(`${project.profileId} ${project.tmuxSession ?? ""}`);
+        if (!states) continue;
+        state = states.get(last.paneId);
       }
       const before = this.lastState.get(task.id);
       this.lastState.set(task.id, state);

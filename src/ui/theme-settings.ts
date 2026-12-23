@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { patchConfig } from "./config";
 
 export interface ThemeDef {
   id: string;
@@ -46,6 +47,5 @@ export async function loadTheme(): Promise<string> {
 export async function saveTheme(theme: string): Promise<void> {
   current.theme = theme;
   apply(theme);
-  const config = await invoke<ConfigLike>("store_get", { kind: "config" }).catch(() => ({}));
-  await invoke("store_put", { kind: "config", value: { ...config, theme } });
+  await patchConfig({ theme });
 }

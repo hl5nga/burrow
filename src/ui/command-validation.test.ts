@@ -5,6 +5,7 @@ import {
   normalizeCommand,
   suggestVpnDisconnect,
   validateCommand,
+  vpnStartCommand,
 } from "./command-validation.ts";
 
 const ssh = (sshHost: string, tmuxSession: string | null = null) => ({
@@ -113,4 +114,11 @@ test("separate user and port fields are checked and normalized", () => {
     normalizeCommand({ ...emptyCommand(), command: "ls", sshUser: "x", sshPort: 22 }).sshUser,
     null,
   );
+});
+
+test("a known VPN becomes a start command the disconnect suggestion understands", () => {
+  assert.equal(vpnStartCommand({ kind: "Tailscale", name: "Tailscale" }), "tailscale up");
+  const start = vpnStartCommand({ kind: "macOS", name: 'My "$HOME" VPN' });
+  assert.equal(start, 'scutil --nc start "My \\"\\$HOME\\" VPN"');
+  assert.equal(suggestVpnDisconnect(start), 'scutil --nc stop "My \\"\\$HOME\\" VPN"');
 });

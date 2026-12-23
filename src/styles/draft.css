@@ -241,23 +241,3 @@
   font-weight: 500;
   opacity: 1;
 }
-
-.draft-lang {
-  all: unset;
-  min-width: 28px;
-  padding: 2px 6px;
-  font-family: var(--mono);
-  font-size: 12px;
-  font-weight: 700;
-  text-align: center;
-  color: var(--text-hi);
-  border: 1px solid color-mix(in srgb, var(--text-mid) 70%, transparent);
-  border-radius: 6px;
-  cursor: default;
-}
-
-.draft-lang.ko {
-  color: var(--amber-fg);
-  background: var(--amber-fill);
-  border-color: var(--amber);
-}

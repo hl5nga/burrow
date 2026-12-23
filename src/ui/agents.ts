@@ -1,3 +1,4 @@
+import { FailureCounter } from "./failure-counter";
 import { invoke } from "@tauri-apps/api/core";
 import {
   isPermissionGranted,
@@ -76,6 +77,8 @@ const CLAUDE_CODE = "claude-code";
 const SCAN_DEBOUNCE_MS = 300;
 const PANE_POLL_OPEN_MS = 5000;
 const PANE_POLL_CLOSED_MS = 6000;
+/** Failed polls in a row before a host's last seen windows are dropped. */
+const PANE_POLL_GIVE_UP = 5;
 
 function stateText(state: AgentState): string {
   return t(`agents.state.${state}`);
@@ -108,6 +111,9 @@ export class AgentMonitor implements TabObserver {
    * bar summary, which shows plain (non-agent) panes too, unlike `panes`
    * above (agent panes only, used for badges/notifications/the dashboard). */
   private readonly allPanes = new Map<string, Pane[]>();
+  private readonly failures = new FailureCounter(PANE_POLL_GIVE_UP);
+  /** Hosts being asked right now. */
+  private readonly polls = new Set<string>();
   /** One pending scan per tab: output keeps coming, the scan runs once per 300ms. */
   private readonly scans = new Map<number, number>();
   private readonly overlay = document.createElement("div");
@@ -302,35 +308,61 @@ export class AgentMonitor implements TabObserver {
       byProfile.set(profileId, [...(byProfile.get(profileId) ?? []), tab]);
     }
     const sessions = await this.profileSessions();
-    await Promise.all(
-      [...byProfile.entries()].map(async ([profileId, tabs]) => {
-        let result: TmuxPanes;
-        try {
-          result = await invoke<TmuxPanes>("tmux_panes", { profileId });
-        } catch {
-          result = { state: "none" }; // Unreachable right now: Tier 1 only.
-        }
-        const session = sessions.get(profileId);
-        const panes =
-          result.state === "panes"
-            ? // A profile with a tmux session only shows that session's panes,
-              // so profiles for different projects on one host stay apart.
-              result.panes.filter((p) => !session || p.session === session)
-            : [];
-        this.allPanes.set(profileId, panes);
-        this.updatePanes(profileId, panes, tabs);
-      }),
-    );
-    // Profiles whose tabs are gone.
-    for (const [key, agent] of this.panes) {
-      if (!byProfile.has(agent.profileId)) this.panes.delete(key);
+    // Each host is asked on its own and nothing waits for the slowest one.
+    for (const [profileId, tabs] of byProfile) {
+      if (this.polls.has(profileId)) continue;
+      this.polls.add(profileId);
+      void this.pollHost(profileId, sessions.get(profileId), tabs).finally(() =>
+        this.polls.delete(profileId),
+      );
     }
-    for (const profileId of this.allPanes.keys()) {
-      if (!byProfile.has(profileId)) this.allPanes.delete(profileId);
-    }
+    this.forgetClosed();
     this.updateBadges();
     if (this.isOpen) this.render();
     this.schedulePoll(this.isOpen ? PANE_POLL_OPEN_MS : PANE_POLL_CLOSED_MS);
+  }
+
+  private async pollHost(profileId: string, session: string | undefined, tabs: TabRef[]) {
+    let result: TmuxPanes;
+    try {
+      result = await invoke<TmuxPanes>("tmux_panes", { profileId });
+      this.failures.succeeded(profileId);
+    } catch {
+      // A missed poll keeps what was last seen (shown as stale); a host that
+      // stays unreachable falls back to Tier 1.
+      const giveUp = this.failures.failed(profileId);
+      if (!giveUp) return this.changed();
+      result = { state: "none" };
+    }
+    // The last tab may have closed while the host was answering.
+    if (!this.isConnected(profileId)) return;
+    const panes =
+      result.state === "panes"
+        ? // A profile with a tmux session only shows that session's panes, so
+          // profiles for different projects on one host stay apart.
+          result.panes.filter((p) => !session || p.session === session)
+        : [];
+    this.allPanes.set(profileId, panes);
+    this.updatePanes(profileId, panes, tabs);
+    this.changed();
+  }
+
+  private changed() {
+    this.updateBadges();
+    if (this.isOpen) this.render();
+  }
+
+  /** Drops what was known about hosts whose tabs are gone. */
+  private forgetClosed() {
+    for (const [key, agent] of this.panes) {
+      if (!this.isConnected(agent.profileId)) this.panes.delete(key);
+    }
+    for (const profileId of this.allPanes.keys()) {
+      if (!this.isConnected(profileId)) {
+        this.allPanes.delete(profileId);
+        this.failures.succeeded(profileId);
+      }
+    }
   }
 
   private async profileSessions(): Promise<Map<string, string>> {
@@ -425,6 +457,11 @@ export class AgentMonitor implements TabObserver {
     this.updateListeners.push(fn);
   }
 
+  /** Whether a tab is connected to the profile's host right now. */
+  isConnected(profileId: string): boolean {
+    return this.sshTabs().some((t) => t.profileId === profileId);
+  }
+
   /** The state the last poll saw for a pane; undefined if it isn't a known agent. */
   stateOf(profileId: string, paneId: string): AgentState | undefined {
     return this.panes.get(`${profileId} ${paneId}`)?.state;
@@ -465,6 +502,8 @@ export class AgentMonitor implements TabObserver {
     label: string;
     state: AgentState | "none";
     model?: ModelInfo;
+    /** The host missed its last poll; this is what it showed before. */
+    stale?: boolean;
   }[] {
     const ssh = this.sshTabs().find((t) => t.tab.isActive());
     if (ssh) {
@@ -480,6 +519,7 @@ export class AgentMonitor implements TabObserver {
             label: paneLabel(pane),
             state: agent?.state ?? "none",
             model: agent ? this.modelOf(agent) : undefined,
+            stale: this.failures.stale(ssh.profileId),
           };
         });
       }
@@ -600,7 +640,8 @@ export class AgentMonitor implements TabObserver {
           t("tabs.remoteLabel");
         rows.push(head);
       }
-      const where = `${p.pane.session} › ${paneLabel(p.pane)}${p.pane.active ? t("agents.visiblePaneSuffix") : ""}`;
+      const stale = this.failures.stale(p.profileId) ? t("agents.staleSuffix") : "";
+      const where = `${p.pane.session} › ${paneLabel(p.pane)}${p.pane.active ? t("agents.visiblePaneSuffix") : ""}${stale}`;
       rows.push(
         this.row(
           p.state,

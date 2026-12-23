@@ -5,10 +5,12 @@
 //! instead of authenticating again. ssh command lines are only ever built here
 //! from a stored profile, never from strings the webview passes in.
 
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::sync::Arc;
+use std::process::{Command, Output, Stdio};
+use std::sync::{mpsc, Arc};
+use std::thread;
+use std::time::{Duration, Instant};
 
 use portable_pty::CommandBuilder;
 use serde::Serialize;
@@ -113,6 +115,7 @@ fn common_args(store: &Store) -> Result<Vec<String>, String> {
 }
 
 pub(crate) struct Profile {
+    id: String,
     /// `[user@]host`, what ssh takes as its destination.
     dest: String,
     port: Option<String>,
@@ -202,11 +205,28 @@ pub(crate) fn load_profile(store: &Store, profile_id: &str) -> Result<Profile, S
         validate_tmux_session(name)?;
     }
     Ok(Profile {
+        id: profile_id.into(),
         dest,
         port,
         tmux_session,
     })
 }
+
+fn check_logged_in(profile: &Profile) -> Result<(), String> {
+    if pty::awaiting_login(&profile.id) {
+        return Err("로그인을 기다리는 중입니다".into());
+    }
+    Ok(())
+}
+
+/// How long a side command may take in all. `ConnectTimeout` only covers
+/// connecting: a shared connection that has gone quiet would hang for much
+/// longer, holding up everything that waits for the answer.
+pub(crate) const QUERY_LIMIT: Duration = Duration::from_secs(10);
+/// Commands that change something or start a login shell.
+pub(crate) const ACTION_LIMIT: Duration = Duration::from_secs(30);
+/// File and image transfers.
+pub(crate) const TRANSFER_LIMIT: Duration = Duration::from_secs(120);
 
 /// Runs `script` on the host with `sh`, without a tty and without ever prompting.
 pub(crate) fn side_command(
@@ -214,14 +234,33 @@ pub(crate) fn side_command(
     profile: &Profile,
     script: &str,
     stdin: Option<&[u8]>,
+    limit: Duration,
 ) -> Result<String, String> {
-    let result = run_ssh(store, profile, script, stdin, &[]);
+    side_bytes(store, profile, script, stdin, limit)
+        .map(|out| String::from_utf8_lossy(&out).into_owned())
+}
+
+/// `side_command` for output that must arrive byte for byte (file contents).
+pub(crate) fn side_bytes(
+    store: &Store,
+    profile: &Profile,
+    script: &str,
+    stdin: Option<&[u8]>,
+    limit: Duration,
+) -> Result<Vec<u8>, String> {
+    check_logged_in(profile)?;
+    let result = run_ssh(store, profile, script, stdin, limit, &[]);
     match result {
         // A master that fails to log in dies in the background, taking ssh's
         // actual reason (e.g. "Permission denied") with it. Ask again without one.
-        Err(e) if e.contains("control master") => {
-            run_ssh(store, profile, script, stdin, &["-o", "ControlMaster=no"])
-        }
+        Err(e) if e.contains("control master") => run_ssh(
+            store,
+            profile,
+            script,
+            stdin,
+            limit,
+            &["-o", "ControlMaster=no"],
+        ),
         other => other,
     }
 }
@@ -229,6 +268,7 @@ pub(crate) fn side_command(
 /// A non-interactive ssh to the profile's host (ControlMaster, BatchMode),
 /// for callers that stream the output instead of waiting for it.
 pub(crate) fn side_ssh(store: &Store, profile: &Profile) -> Result<Command, String> {
+    check_logged_in(profile)?;
     let mut cmd = Command::new("ssh");
     cmd.args(common_args(store)?)
         .args(["-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8"])
@@ -241,29 +281,18 @@ fn run_ssh(
     profile: &Profile,
     script: &str,
     stdin: Option<&[u8]>,
+    limit: Duration,
     extra: &[&str],
-) -> Result<String, String> {
-    let mut child = Command::new("ssh")
-        .args(extra)
+) -> Result<Vec<u8>, String> {
+    let mut cmd = Command::new("ssh");
+    cmd.args(extra)
         .args(common_args(store)?)
         .args(["-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8"])
         .args(profile.target_args())
-        .arg(script)
-        .stdin(if stdin.is_some() {
-            Stdio::piped()
-        } else {
-            Stdio::null()
-        })
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("ssh를 실행하지 못했습니다: {e}"))?;
-    if let (Some(data), Some(mut pipe)) = (stdin, child.stdin.take()) {
-        pipe.write_all(data).map_err(|e| e.to_string())?;
-    }
-    let out = child.wait_with_output().map_err(|e| e.to_string())?;
+        .arg(script);
+    let out = output_within(cmd, stdin, limit)?;
     if out.status.success() {
-        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+        Ok(out.stdout)
     } else {
         let err = String::from_utf8_lossy(&out.stderr);
         let lines: Vec<&str> = err
@@ -278,6 +307,71 @@ fn run_ssh(
         };
         Err(reason.chars().take(240).collect())
     }
+}
+
+/// `Command::output` with a deadline: a child still running then is killed.
+fn output_within(
+    mut cmd: Command,
+    stdin: Option<&[u8]>,
+    limit: Duration,
+) -> Result<Output, String> {
+    let deadline = Instant::now() + limit;
+    let mut child = cmd
+        .stdin(if stdin.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("ssh를 실행하지 못했습니다: {e}"))?;
+    // Each pipe has its own thread: writing and reading must not wait on each
+    // other, and none of them may outlast the deadline.
+    if let (Some(data), Some(mut pipe)) = (stdin, child.stdin.take()) {
+        let data = data.to_vec();
+        thread::spawn(move || {
+            let _ = pipe.write_all(&data);
+        });
+    }
+    fn drain(pipe: Option<impl Read + Send + 'static>) -> mpsc::Receiver<Vec<u8>> {
+        let (tx, rx) = mpsc::channel();
+        thread::spawn(move || {
+            let mut bytes = Vec::new();
+            if let Some(mut pipe) = pipe {
+                let _ = pipe.read_to_end(&mut bytes);
+            }
+            let _ = tx.send(bytes);
+        });
+        rx
+    }
+    let stdout = drain(child.stdout.take());
+    let stderr = drain(child.stderr.take());
+    let timed_out = || format!("응답이 없습니다 ({}초 초과)", limit.as_secs());
+    let status = loop {
+        if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
+            break status;
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(timed_out());
+        }
+        thread::sleep(Duration::from_millis(10));
+    };
+    // A process ssh left behind (a shared connection) may still hold a pipe.
+    let rest = |rx: mpsc::Receiver<Vec<u8>>| {
+        let wait = deadline.saturating_duration_since(Instant::now());
+        rx.recv_timeout(wait.max(Duration::from_secs(1)))
+    };
+    let stdout = rest(stdout).map_err(|_| timed_out())?;
+    // Only the error text is lost if stderr stays open.
+    let stderr = rest(stderr).unwrap_or_default();
+    Ok(Output {
+        status,
+        stdout,
+        stderr,
+    })
 }
 
 #[derive(Serialize)]
@@ -347,25 +441,27 @@ pub fn remote_probe(
 ) -> Result<RemoteProbe, String> {
     let profile = load_profile(&store, &profile_id)?;
     let local_mosh = local_mosh().is_some();
-    Ok(match side_command(&store, &profile, PROBE_SCRIPT, None) {
-        Err(reason) => RemoteProbe {
-            hooks: HookStatus::Unreachable { reason },
-            mosh_server: false,
-            mosh_server_path: None,
-            tmux: false,
-            local_mosh,
-        },
-        Ok(out) => {
-            let (hooks, mosh_server_path, tmux) = parse_probe(&out);
-            RemoteProbe {
-                hooks,
-                mosh_server: mosh_server_path.is_some(),
-                mosh_server_path,
-                tmux,
+    Ok(
+        match side_command(&store, &profile, PROBE_SCRIPT, None, ACTION_LIMIT) {
+            Err(reason) => RemoteProbe {
+                hooks: HookStatus::Unreachable { reason },
+                mosh_server: false,
+                mosh_server_path: None,
+                tmux: false,
                 local_mosh,
+            },
+            Ok(out) => {
+                let (hooks, mosh_server_path, tmux) = parse_probe(&out);
+                RemoteProbe {
+                    hooks,
+                    mosh_server: mosh_server_path.is_some(),
+                    mosh_server_path,
+                    tmux,
+                    local_mosh,
+                }
             }
-        }
-    })
+        },
+    )
 }
 
 /// The active tmux pane's folder for a profile that has a tmux session
@@ -386,7 +482,7 @@ pub fn remote_cwd(
         ),
         None => "\"${SHELL:-sh}\" -lc pwd".to_string(),
     };
-    let out = side_command(&store, &profile, &script, None)?;
+    let out = side_command(&store, &profile, &script, None, ACTION_LIMIT)?;
     match out.lines().next().map(str::trim) {
         Some(path) if !path.is_empty() => Ok(path.to_string()),
         _ => Err("현재 폴더를 확인하지 못했습니다".into()),
@@ -500,7 +596,14 @@ pub fn remote_install_hooks(
         "printf '%s\\n' '{}' > \"$d/VERSION\"\n",
         hooks::version()
     ));
-    side_command(&store, &profile, "sh -s", Some(script.as_bytes())).map(|_| ())
+    side_command(
+        &store,
+        &profile,
+        "sh -s",
+        Some(script.as_bytes()),
+        ACTION_LIMIT,
+    )
+    .map(|_| ())
 }
 
 /// Where a Mosh tab's hook events go (see `events.rs`), as a remote shell word.
@@ -574,6 +677,39 @@ fn shell_quote(word: &str) -> String {
     }
 }
 
+/// Makes the interactive ssh print `pty::AUTH_MARKER` once it has logged in,
+/// which ends the password watch. Not printed when a shared connection is
+/// reused — `master_running` covers that case.
+fn auth_marker_args() -> [String; 4] {
+    // printf spells the control bytes; ssh would read a `%` as its own token.
+    let printed = pty::AUTH_MARKER
+        .replace('\x1b', "\\033")
+        .replace('\x07', "\\007");
+    [
+        "-o".into(),
+        "PermitLocalCommand=yes".into(),
+        "-o".into(),
+        format!("LocalCommand=printf '{printed}\\n'"),
+    ]
+}
+
+/// Whether a logged-in shared connection to the host already exists. A session
+/// started now needs no password, so it must not watch for one.
+fn master_running(store: &Store, profile: &Profile) -> bool {
+    let Ok(args) = common_args(store) else {
+        return false;
+    };
+    Command::new("ssh")
+        .args(args)
+        .args(["-O", "check"])
+        .args(profile.target_args())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
 fn session_command(
     store: &Store,
     profile: &Profile,
@@ -587,6 +723,7 @@ fn session_command(
         SessionTransport::Ssh => {
             let mut cmd = CommandBuilder::new("ssh");
             cmd.args(common_args(store)?);
+            cmd.args(auth_marker_args());
             cmd.arg("-t");
             cmd.args(profile.target_args());
             if let Some(remote) = remote {
@@ -598,6 +735,7 @@ fn session_command(
             let mosh = local_mosh().ok_or("이 Mac에 mosh가 없습니다 (brew install mosh)")?;
             let mut ssh = vec!["ssh".to_string()];
             ssh.extend(common_args(store)?);
+            ssh.extend(auth_marker_args());
             if let Some(port) = &profile.port {
                 ssh.push("-p".into());
                 ssh.push(port.clone());
@@ -671,8 +809,12 @@ pub fn pty_spawn_ssh(
     )?;
     // The login password prompt is answered from the Keychain if one is saved,
     // or the webview is asked for it (see pty.rs).
-    let watch = pty::PasswordWatch::new(profile_id.clone(), crate::secret::get(&profile_id));
-    pty::spawn(app, &state, command, cols, rows, on_output, Some(watch))
+    // Mosh logs in afresh every time (its ssh runs with `-S none`), so only a
+    // plain ssh session can ride on an existing connection.
+    let reuses = matches!(transport, SessionTransport::Ssh) && master_running(&store, &profile);
+    let watch = (!reuses)
+        .then(|| pty::PasswordWatch::new(profile_id.clone(), crate::secret::get(&profile_id)));
+    pty::spawn(app, &state, command, cols, rows, on_output, watch)
 }
 
 /// Emits `network-changed` when this Mac's outbound address changes (Wi-Fi to
@@ -901,6 +1043,51 @@ mod tests {
         assert_eq!(profile.target_args(), ["-p", "2222", "--", "me@box"]);
         assert_eq!(profile.tmux_session.as_deref(), Some("work"));
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_command_that_stops_answering_is_cut_off() {
+        let started = Instant::now();
+        let mut cmd = Command::new("sh");
+        // The background sleep keeps the pipes open after `sh` is killed, as a
+        // shared ssh connection can.
+        cmd.args(["-c", "sleep 5 & sleep 5"]);
+        let err = output_within(cmd, None, Duration::from_millis(300)).unwrap_err();
+        assert!(err.contains("응답이 없습니다"), "{err}");
+        assert!(started.elapsed() < Duration::from_secs(3));
+
+        // Input larger than a pipe buffer goes through while output comes back.
+        let data = vec![b'x'; 1 << 20];
+        let out = output_within(Command::new("cat"), Some(&data), Duration::from_secs(5)).unwrap();
+        assert!(out.status.success());
+        assert_eq!(out.stdout.len(), data.len());
+    }
+
+    #[test]
+    fn the_login_marker_command_prints_exactly_the_marker() {
+        let args = auth_marker_args();
+        let command = args[3].strip_prefix("LocalCommand=").unwrap();
+        // ssh would expand a `%` itself before the shell saw it.
+        assert!(!command.contains('%'));
+        for shell in ["sh", "zsh"] {
+            let out = Command::new(shell).args(["-c", command]).output().unwrap();
+            assert_eq!(
+                String::from_utf8(out.stdout).unwrap(),
+                format!("{}\n", pty::AUTH_MARKER),
+                "{shell}"
+            );
+        }
+        // Mosh splits its --ssh value with Perl's shellwords; it must arrive whole.
+        let out = Command::new("perl")
+            .args([
+                "-MText::ParseWords",
+                "-e",
+                "print((shellwords($ARGV[0]))[0])",
+                &shell_quote(&args[3]),
+            ])
+            .output()
+            .unwrap();
+        assert_eq!(String::from_utf8(out.stdout).unwrap(), args[3]);
     }
 
     #[test]

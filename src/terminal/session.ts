@@ -8,6 +8,7 @@ import { installImeHandler } from "./ime";
 import { installInputEventLog } from "./devlog";
 import { HOOK_OSC, parseHookEvent, type HookEvent } from "./hook-events";
 import { BlockTracker } from "./blocks";
+import { joinWrapped, type Row } from "./wrapped";
 import { copyText } from "../ui/clipboard";
 import { current as textSettings, fontSizePx, lineHeightFor } from "../ui/text-settings";
 import { current as themeSettings } from "../ui/theme-settings";
@@ -54,7 +55,8 @@ export interface TerminalSession {
   restart(): Promise<void>;
   /** The bottom `lines` rows of the live screen as plain text (no colors). */
   screenText(lines: number): string;
-  /** The bottom `lines` rows including scrollback, as plain text (for sending context out). */
+  /** The bottom `lines` rows including scrollback, as plain text with wrapped
+   * rows joined again (for sending context out). */
   contextText(lines: number): string;
   /** Copies the selection; false (and nothing copied) when there is none. */
   copySelection(): Promise<boolean>;
@@ -271,6 +273,7 @@ export async function openTerminalSession(
   };
   let id = await spawnProcess();
   let alive = true;
+  let disposed = false;
 
   const unlistenExit = await listen<PtyExit>("pty-exit", (event) => {
     if (event.payload.id !== id || !alive) return;
@@ -316,6 +319,7 @@ export async function openTerminalSession(
       term.scrollToBottom();
     },
     async restart() {
+      if (disposed) return;
       if (alive) {
         alive = false;
         await invoke("pty_kill", { id }).catch(() => {});
@@ -323,6 +327,8 @@ export async function openTerminalSession(
       running = false;
       ime.reset();
       id = await spawnProcess();
+      // The tab closed while this was starting: don't leave the process behind.
+      if (disposed) return void invoke("pty_kill", { id }).catch(() => {});
       alive = true;
     },
     screenText(lines) {
@@ -338,11 +344,23 @@ export async function openTerminalSession(
     contextText(lines) {
       const buffer = term.buffer.active;
       const last = buffer.baseY + term.rows - 1;
-      const rows: string[] = [];
-      for (let y = Math.max(0, last - lines + 1); y <= last; y++) {
-        rows.push(buffer.getLine(y)?.translateToString(true) ?? "");
+      let first = Math.max(0, last - lines + 1);
+      // Don't start in the middle of a wrapped line: its head may be what
+      // shows that the rest is a secret.
+      while (first > 0 && buffer.getLine(first)?.isWrapped) first--;
+      const rows: Row[] = [];
+      for (let y = first; y <= last; y++) {
+        const line = buffer.getLine(y);
+        rows.push({
+          text: line?.translateToString(false) ?? "",
+          wrapped: line?.isWrapped ?? false,
+          full: !!line
+            ?.getCell(term.cols - 1)
+            ?.getChars()
+            .trim(),
+        });
       }
-      return rows.join("\n");
+      return joinWrapped(rows);
     },
     send: (data) => write(data),
     setTextSize(fontSize, lineHeight) {
@@ -374,6 +392,7 @@ export async function openTerminalSession(
     },
     focus: () => term.focus(),
     dispose() {
+      disposed = true;
       observer.disconnect();
       container.removeEventListener("mousedown", onMouseDown, true);
       container.removeEventListener("paste", onPasteEvent, true);

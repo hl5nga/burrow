@@ -48,6 +48,7 @@ export class UsageMonitor {
   private readonly chip = document.createElement("button");
   private readonly card = document.createElement("div");
   private readonly samples = new Map<string, { at: number; sample: UsageSample }>();
+  private readonly failedAt = new Map<string, number>();
   private readonly inFlight = new Set<string>();
   /** Hosts whose installed script was refreshed this run, so it happens once. */
   private readonly upgraded = new Set<string>();
@@ -98,6 +99,8 @@ export class UsageMonitor {
     const key = this.key(target);
     const hit = this.samples.get(key);
     if (this.inFlight.has(key) || (hit && Date.now() - hit.at < POLL_MS)) return;
+    // A host that refused is asked again after the same pause, not every tick.
+    if (Date.now() - (this.failedAt.get(key) ?? 0) < POLL_MS) return;
     void this.fetch(target, key);
   }
 
@@ -108,6 +111,7 @@ export class UsageMonitor {
         profileId: target.profileId ?? null,
       });
       this.samples.set(key, { at: Date.now(), sample });
+      this.failedAt.delete(key);
       // A hook installed by an older Burrow: refresh its script (settings.json stays untouched).
       if (sample.installed && sample.scriptVersion < SCRIPT_VERSION && !this.upgraded.has(key)) {
         this.upgraded.add(key);
@@ -117,8 +121,7 @@ export class UsageMonitor {
       }
     } catch {
       // Unreachable host or no shell access: keep the last numbers, retry later.
-      const old = this.samples.get(key);
-      if (old) old.at = Date.now();
+      this.failedAt.set(key, Date.now());
     } finally {
       this.inFlight.delete(key);
     }

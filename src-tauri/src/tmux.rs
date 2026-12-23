@@ -169,7 +169,13 @@ pub fn tmux_panes(
     profile_id: String,
 ) -> Result<TmuxPanes, String> {
     let profile = remote::load_profile(&store, &profile_id)?;
-    let out = remote::side_command(&store, &profile, "sh -s", Some(SCRIPT.as_bytes()))?;
+    let out = remote::side_command(
+        &store,
+        &profile,
+        "sh -s",
+        Some(SCRIPT.as_bytes()),
+        remote::QUERY_LIMIT,
+    )?;
     Ok(parse(&out))
 }
 
@@ -194,7 +200,7 @@ pub fn tmux_select_pane(
         "T=$(command -v tmux || ls /opt/homebrew/bin/tmux /usr/local/bin/tmux 2>/dev/null | head -1); \
          \"$T\" select-window -t {pane_id} && \"$T\" select-pane -t {pane_id}"
     );
-    remote::side_command(&store, &profile, &script, None).map(|_| ())
+    remote::side_command(&store, &profile, &script, None, remote::QUERY_LIMIT).map(|_| ())
 }
 
 /// Longest prompt Assign will paste into a pane.
@@ -262,7 +268,14 @@ pub fn tmux_send_prompt(
     }
     let profile = remote::load_profile(&store, &profile_id)?;
     let script = send_script(&pane_id, &text, submit);
-    remote::side_command(&store, &profile, "sh -s", Some(script.as_bytes())).map(|_| ())
+    remote::side_command(
+        &store,
+        &profile,
+        "sh -s",
+        Some(script.as_bytes()),
+        remote::ACTION_LIMIT,
+    )
+    .map(|_| ())
 }
 
 #[cfg(test)]

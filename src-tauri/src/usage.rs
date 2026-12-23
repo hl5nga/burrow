@@ -116,7 +116,14 @@ fn run(store: &Store, profile_id: &Option<String>, script: &str) -> Result<Strin
         None => run_local(script),
         Some(id) => {
             let profile = remote::load_profile(store, id)?;
-            remote::side_command(store, &profile, "sh -s", Some(script.as_bytes()))
+            // Reading is quick; installing and removing scripts run the same way.
+            remote::side_command(
+                store,
+                &profile,
+                "sh -s",
+                Some(script.as_bytes()),
+                remote::ACTION_LIMIT,
+            )
         }
     }
 }

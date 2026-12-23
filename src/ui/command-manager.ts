@@ -3,6 +3,7 @@ import {
   emptyCommand,
   normalizeCommand,
   suggestVpnDisconnect,
+  vpnStartCommand,
   validateCommand,
   type CommandType,
   type FieldErrors,
@@ -12,6 +13,13 @@ import {
 import { showToast } from "./toast";
 import { checkReachable } from "./reachability";
 import { t, onLocaleChange } from "../i18n";
+
+/** One entry of `vpn_status`. */
+interface VpnService {
+  name: string;
+  kind: string;
+  connected: boolean;
+}
 
 interface CommandsFile {
   version: number;
@@ -68,7 +76,6 @@ function buildFields(): FieldSpec[] {
       label: t("commandManager.fields.sshHost.label"),
       for: "ssh-profile",
       placeholder: t("commandManager.fields.sshHost.placeholder"),
-      hint: t("commandManager.fields.sshHost.hint"),
       mono: true,
     },
     {
@@ -76,7 +83,6 @@ function buildFields(): FieldSpec[] {
       label: t("commandManager.fields.sshUser.label"),
       for: "ssh-profile",
       placeholder: t("commandManager.fields.sshUser.placeholder"),
-      hint: t("commandManager.fields.sshUser.hint"),
       mono: true,
     },
     {
@@ -91,7 +97,6 @@ function buildFields(): FieldSpec[] {
       label: t("commandManager.fields.tmuxSession.label"),
       for: "ssh-profile",
       placeholder: t("commandManager.fields.tmuxSession.placeholder"),
-      hint: t("commandManager.fields.tmuxSession.hint"),
       mono: true,
     },
     {
@@ -99,7 +104,6 @@ function buildFields(): FieldSpec[] {
       label: t("commandManager.fields.vpnPreConnect.label"),
       for: "ssh-profile",
       placeholder: t("commandManager.fields.vpnPreConnect.placeholder"),
-      hint: t("commandManager.fields.vpnPreConnect.hint"),
       mono: true,
     },
     {
@@ -139,6 +143,7 @@ export class CommandManager {
   private readonly keysButton = el("button", "btn ghost");
   private commands: StoredCommand[] = [];
   private draft: StoredCommand = emptyCommand();
+  private vpns: VpnService[] = [];
   private errors: FieldErrors = {};
   private deleteArmed = false;
   private onClose: () => void = () => {};
@@ -215,6 +220,7 @@ export class CommandManager {
     this.onClose = onClose ?? (() => {});
     this.connectOverride = undefined;
     await this.load();
+    void this.loadVpns();
     this.overlay.hidden = false;
     if (typeof target === "string" && target.startsWith("new:")) {
       this.edit({ ...emptyCommand(), command: target.slice(4) });
@@ -236,6 +242,45 @@ export class CommandManager {
   private async load() {
     const file = await invoke<CommandsFile>("store_get", { kind: "commands" });
     this.commands = file.commands;
+  }
+
+  /** Not awaited by open(): asking scutil and Tailscale can take a moment. */
+  private async loadVpns() {
+    const all = await invoke<VpnService[]>("vpn_status").catch(() => []);
+    // A bare utun tunnel has no name a command could start it by.
+    this.vpns = all.filter((v) => v.kind !== "utun");
+    const picks = this.form.querySelector<HTMLElement>(".vpn-picks");
+    if (picks) this.fillVpnPicks(picks);
+  }
+
+  private fillVpnPicks(picks: HTMLElement) {
+    picks.replaceChildren();
+    picks.hidden = this.vpns.length === 0;
+    for (const vpn of this.vpns) {
+      const command = vpnStartCommand(vpn);
+      const pick = el("button", "vpn-pick", vpn.name);
+      pick.type = "button";
+      pick.title = command;
+      pick.classList.toggle("on", vpn.connected);
+      pick.classList.toggle("selected", this.draft.vpnPreConnect === command);
+      pick.addEventListener("click", () => this.pickVpn(command));
+      picks.append(pick);
+    }
+  }
+
+  private pickVpn(command: string) {
+    // A disconnect command that was derived from the old choice follows the new one.
+    const old = suggestVpnDisconnect(this.draft.vpnPreConnect ?? "");
+    if (old && this.draft.vpnPostDisconnect === old) {
+      this.draft.vpnPostDisconnect = suggestVpnDisconnect(command);
+    }
+    this.draft.vpnPreConnect = command;
+    for (const key of ["vpnPreConnect", "vpnPostDisconnect"] as const) {
+      const input = this.form.querySelector<HTMLInputElement>(`#mgmt-${key}`);
+      if (input) input.value = this.draft[key] ?? "";
+    }
+    const picks = this.form.querySelector<HTMLElement>(".vpn-picks");
+    if (picks) this.fillVpnPicks(picks);
   }
 
   private async persist() {
@@ -315,13 +360,6 @@ export class CommandManager {
         undefined,
         isNew ? t("commandManager.newTitle") : d.name || d.command || t("commandManager.untitled"),
       ),
-      el(
-        "p",
-        "hint",
-        d.type === "ssh-profile"
-          ? t("commandManager.sshProfileHint")
-          : t("commandManager.shellHint"),
-      ),
     );
 
     const typeField = el("div", "field");
@@ -359,6 +397,12 @@ export class CommandManager {
         (this.draft as unknown as Record<string, string>)[spec.key] = input.value;
       });
       field.append(label, input);
+      if (spec.key === "vpnPreConnect") {
+        const picks = el("div", "vpn-picks");
+        this.fillVpnPicks(picks);
+        input.addEventListener("input", () => this.fillVpnPicks(picks));
+        field.append(picks);
+      }
       const errorKey = this.errors[spec.key];
       if (errorKey)
         field.append(el("div", "field-error", t(`commandManager.validation.${errorKey}`)));
@@ -409,16 +453,14 @@ export class CommandManager {
   }
 
   /** Whether a login password is saved in the Keychain for this profile, and a way to delete it. */
+  /** Only there once a password is saved, to let the user delete it. */
   private passwordField(): HTMLElement {
     const field = el("div", "field");
-    field.append(el("label", undefined, t("commandManager.password.label")));
-    const status = el("div", "field-hint", t("commandManager.password.none"));
-    field.append(status);
+    field.hidden = true;
     const profileId = this.draft.id;
     if (profileId) {
       void invoke<boolean>("ssh_password_saved", { profileId }).then((saved) => {
         if (!saved) return;
-        status.textContent = t("commandManager.password.saved");
         const clear = el("button", "btn ghost", t("commandManager.password.clear"));
         clear.type = "button";
         clear.addEventListener("click", async () => {
@@ -426,10 +468,14 @@ export class CommandManager {
           showToast(t("commandManager.password.cleared"));
           this.renderForm();
         });
-        field.append(clear);
+        field.append(
+          el("label", undefined, t("commandManager.password.label")),
+          el("div", "field-hint", t("commandManager.password.saved")),
+          clear,
+        );
+        field.hidden = false;
       });
     }
-    field.append(el("div", "field-hint", t("commandManager.password.hint")));
     return field;
   }
 
@@ -471,16 +517,7 @@ export class CommandManager {
       this.renderForm();
     });
     list.append(add);
-    field.append(
-      list,
-      el(
-        "div",
-        "field-hint",
-        nets.length
-          ? t("commandManager.homeNetworks.hintWithNetworks")
-          : t("commandManager.homeNetworks.hintEmpty"),
-      ),
-    );
+    field.append(list, el("div", "field-hint", t("commandManager.homeNetworks.hint")));
     return field;
   }
 
@@ -503,7 +540,7 @@ export class CommandManager {
     select.addEventListener("change", () => {
       this.draft.transport = select.value as Transport;
     });
-    field.append(label, select, el("div", "field-hint", t("commandManager.transport.hint")));
+    field.append(label, select);
     return field;
   }
 
