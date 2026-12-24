@@ -520,6 +520,10 @@ export default {
     sendAnyway: "그래도 보내기",
   },
   fileBrowser: {
+    smallerText: "글자 작게",
+    largerText: "글자 크게",
+    fullScreen: "전체 화면",
+    exitFullScreen: "화면 줄이기",
     title: "파일",
     hiddenFiles: " 숨김 파일",
     readOnlyNote: "읽기 전용 — Markdown·JSON·YAML·.env·텍스트 파일은 뷰어에서 편집할 수 있습니다",

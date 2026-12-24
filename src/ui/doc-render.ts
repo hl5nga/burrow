@@ -32,6 +32,42 @@ export function renderMarkdown(text: string): string {
   return DOMPurify.sanitize(html, { FORBID_TAGS, FORBID_ATTR: ["style", "src", "srcset"] });
 }
 
+/** Table cells this short (ids, sizes, tags) stay on one line. */
+const TIGHT_CELL = 10;
+/** Cells with this much text outside code are the table's prose; they keep a
+ * readable width. */
+const LONG_CELL = 60;
+/** This much code (usually file paths) keeps a column from being crushed. */
+const CODE_CELL = 24;
+
+/** Layout and code colouring for rendered Markdown, added after sanitizing. */
+export function decorateMarkdown(root: HTMLElement): void {
+  for (const table of root.querySelectorAll("table")) {
+    // A wide table scrolls inside its own frame, not the whole document.
+    const frame = document.createElement("div");
+    frame.className = "md-table";
+    table.replaceWith(frame);
+    frame.append(table);
+    for (const cell of table.querySelectorAll("th, td")) {
+      const length = (cell.textContent ?? "").trim().length;
+      let code = 0;
+      for (const part of cell.querySelectorAll("code")) code += (part.textContent ?? "").length;
+      if (length <= TIGHT_CELL) cell.classList.add("tight");
+      else if (length - code >= LONG_CELL) cell.classList.add("long");
+      else if (code >= CODE_CELL) cell.classList.add("paths");
+    }
+  }
+  for (const code of root.querySelectorAll<HTMLElement>("pre > code[class*='language-']")) {
+    const lang = /language-([\w+-]+)/.exec(code.className)?.[1];
+    if (!lang || !hljs.getLanguage(lang)) continue;
+    // hljs escapes the source text it is given.
+    code.innerHTML = hljs.highlight(code.textContent ?? "", {
+      language: lang,
+      ignoreIllegals: true,
+    }).value;
+  }
+}
+
 /**
  * An HTML file shown in an iframe. Scripts never run (the sandbox has no
  * `allow-scripts`) and a CSP blocks every fetch except inline styles and

@@ -28,6 +28,22 @@ export function lineHeightFor(level: number): number {
   return LINE_HEIGHTS[clamp(level, LINE_HEIGHTS.length) - 1];
 }
 
+/** Document viewer text size in px, levels 1..5: the default and two steps
+ * either way (A−/A+ in the viewer's header). */
+export const VIEWER_SIZES = [11, 12, 13, 14.5, 16];
+export const DEFAULT_VIEWER_LEVEL = 3;
+
+export const viewer = { level: DEFAULT_VIEWER_LEVEL };
+
+export function viewerSizePx(level: number): number {
+  return VIEWER_SIZES[clamp(level, VIEWER_SIZES.length) - 1];
+}
+
+export async function saveViewerLevel(level: number): Promise<void> {
+  viewer.level = clamp(level, VIEWER_SIZES.length);
+  await patchConfig({ viewerFontLevel: viewer.level });
+}
+
 export interface TextSettings {
   fontLevel: number;
   lineLevel: number;
@@ -49,6 +65,7 @@ export const current: TextSettings = { ...DEFAULT_TEXT_SETTINGS };
 interface ConfigLike {
   fontLevel?: number;
   lineLevel?: number;
+  viewerFontLevel?: number;
   [key: string]: unknown;
 }
 
@@ -60,6 +77,7 @@ export async function loadTextSettings(): Promise<TextSettings> {
     const config = await invoke<ConfigLike>("store_get", { kind: "config" });
     current.fontLevel = clamp(config.fontLevel ?? DEFAULT_FONT_LEVEL, FONT_SIZES.length);
     current.lineLevel = clamp(config.lineLevel ?? DEFAULT_LINE_LEVEL, LINE_HEIGHTS.length);
+    viewer.level = clamp(config.viewerFontLevel ?? DEFAULT_VIEWER_LEVEL, VIEWER_SIZES.length);
   } catch {
     // Keep the defaults already in `current`.
   }

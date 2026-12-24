@@ -538,6 +538,10 @@ const en: Loose<typeof ko> = {
     sendAnyway: "Send anyway",
   },
   fileBrowser: {
+    smallerText: "Smaller text",
+    largerText: "Larger text",
+    fullScreen: "Full screen",
+    exitFullScreen: "Exit full screen",
     title: "Files",
     hiddenFiles: " Hidden files",
     readOnlyNote:

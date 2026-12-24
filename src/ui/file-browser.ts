@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { copyText } from "./clipboard";
 import {
+  decorateMarkdown,
   highlight,
   htmlFrame,
   inlineHtmlAssets,
@@ -13,6 +14,7 @@ import type { TerminalSession } from "../terminal/session";
 import { chooseDialog } from "./dialog";
 import { shellQuote } from "./shell-quote";
 import { showToast } from "./toast";
+import { VIEWER_SIZES, saveViewerLevel, viewer, viewerSizePx } from "./text-settings";
 import { t, onLocaleChange } from "../i18n";
 
 interface Entry {
@@ -81,6 +83,8 @@ export class FileBrowser {
   /** The folder the shell reported last; the panel follows it on change. */
   private shellCwd = "";
   private request = 0;
+  /** The viewer fills the window below the title bar; kept from file to file. */
+  private full = false;
 
   constructor(
     workspace: HTMLElement,
@@ -252,14 +256,20 @@ export class FileBrowser {
     if (!target) return;
     const box = el("div", "viewer");
     const head = el("div", "viewer-head");
-    const title = el("span", "viewer-path", path);
+    // The header cuts a long path at its start (rtl); <bdi> keeps the path
+    // itself left to right, so its leading "/" doesn't jump to the end.
+    const title = el("span", "viewer-path");
+    title.append(el("bdi", undefined, path));
+    title.title = path;
+    const view = el("div", "viewer-actions viewer-view");
     const actions = el("div", "viewer-actions");
     const body = el("div", "viewer-body");
-    head.append(title, actions);
+    head.append(title, view, actions);
     box.append(head, body);
     this.viewer.replaceChildren(box);
     this.viewer.hidden = false;
     this.viewer.focus();
+    const sizes = this.addViewControls(box, view);
     body.append(el("div", "files-empty", t("fileBrowser.loading")));
 
     const button = (label: string, run: () => void) => {
@@ -312,6 +322,7 @@ export class FileBrowser {
       rendered = () => {
         const doc = el("article", "viewer-md");
         doc.innerHTML = renderMarkdown(text);
+        decorateMarkdown(doc);
         // Links would navigate the app's own webview.
         doc.addEventListener("click", (e) => {
           if ((e.target as HTMLElement).closest("a")) e.preventDefault();
@@ -347,7 +358,12 @@ export class FileBrowser {
       rendered = source;
     }
     let showingSource = false;
-    const show = () => body.replaceChildren(showingSource ? source() : rendered());
+    const isHtml = lower.endsWith(".html") || lower.endsWith(".htm");
+    const show = () => {
+      // An HTML preview brings its own type sizes; A−/A+ would do nothing.
+      sizes.hidden = isHtml && !showingSource;
+      body.replaceChildren(showingSource ? source() : rendered());
+    };
     if (rendered !== source) {
       const toggle = button(t("fileBrowser.viewSource"), () => {
         showingSource = !showingSource;
@@ -451,6 +467,47 @@ export class FileBrowser {
       body.replaceChildren(area);
       area.focus();
     };
+  }
+
+  /** Text size and full-window buttons; they stay up while editing. */
+  private addViewControls(box: HTMLElement, view: HTMLElement): HTMLElement {
+    const button = (label: string, title: string, run: () => void) => {
+      const b = el("button", "btn ghost", label);
+      b.type = "button";
+      b.title = title;
+      // Focus stays where it was (the editor, or the viewer for Escape): a
+      // button that disables itself would otherwise drop it to the body.
+      b.addEventListener("mousedown", (e) => e.preventDefault());
+      b.addEventListener("click", run);
+      return b;
+    };
+    const sizes = el("div", "viewer-sizes");
+    const smaller = button("A−", t("fileBrowser.smallerText"), () => resize(-1));
+    const larger = button("A+", t("fileBrowser.largerText"), () => resize(1));
+    const applySize = () => {
+      box.style.setProperty("--doc-size", `${viewerSizePx(viewer.level)}px`);
+      smaller.disabled = viewer.level <= 1;
+      larger.disabled = viewer.level >= VIEWER_SIZES.length;
+    };
+    const resize = (step: number) => {
+      void saveViewerLevel(viewer.level + step).catch((err) => showToast(String(err)));
+      applySize();
+    };
+    sizes.append(smaller, larger);
+
+    const full = button("", "", () => {
+      this.full = !this.full;
+      applyFull();
+    });
+    const applyFull = () => {
+      this.viewer.classList.toggle("full", this.full);
+      full.textContent = t(this.full ? "fileBrowser.exitFullScreen" : "fileBrowser.fullScreen");
+    };
+
+    applySize();
+    applyFull();
+    view.append(sizes, full);
+    return sizes;
   }
 
   /** Set while a document is being edited: ends the edit, asking first if there

@@ -188,6 +188,9 @@ pub struct ConfigFile {
     pub font_level: u8,
     /// Terminal line spacing, 1 (tight) to 3 (loose); 2 is the default.
     pub line_level: u8,
+    /// Document viewer text size, 1 to 5; 3 is the default.
+    #[serde(default = "default_viewer_font_level")]
+    pub viewer_font_level: u8,
     /// Color profile id ("dark", "light", "sky", "paper", "mono"); validated
     /// against the known set in the frontend (src/ui/theme-settings.ts), not
     /// here, so a new theme never needs a Rust change.
@@ -218,6 +221,10 @@ pub struct ConfigFile {
     /// completions are always announced).
     #[serde(default = "default_true")]
     pub notify_agent_done: bool,
+}
+
+fn default_viewer_font_level() -> u8 {
+    3
 }
 
 fn default_ai_provider() -> String {
@@ -251,6 +258,7 @@ impl Default for ConfigFile {
             auto_open_id: None,
             font_level: 3,
             line_level: 2,
+            viewer_font_level: default_viewer_font_level(),
             theme: default_theme(),
             locale: default_locale(),
             ai_provider: default_ai_provider(),

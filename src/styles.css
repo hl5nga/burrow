@@ -191,11 +191,12 @@ body::after {
   min-width: 0;
   align-items: flex-end;
   padding-left: var(--traffic-lights-w);
-  background: linear-gradient(
+  --titlebar-bg: linear-gradient(
     to bottom,
     color-mix(in srgb, var(--bg-elevated) 85%, white),
     var(--bg-elevated)
   );
+  background: var(--titlebar-bg);
   border-bottom: 1px solid var(--border);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.07),
@@ -215,7 +216,11 @@ body::after {
 .tabs {
   display: flex;
   gap: 2px;
-  height: 100%;
+  /* One px over the title bar's bottom line, for the active tab to cover it.
+     Inside the box, so that the strip has nothing to scroll vertically. */
+  height: calc(100% + 1px);
+  margin-bottom: -1px;
+  padding-bottom: 1px;
   flex: 1;
   min-width: 0;
   align-items: flex-end;
@@ -259,6 +264,10 @@ body::after {
   color: var(--text-hi);
   border: 1px solid var(--border);
   border-bottom-color: var(--bg-panel);
+  /* Reaches over the title bar's line, with its contents staying on the same
+     line as the other tabs'. */
+  height: 31px;
+  padding-bottom: 1px;
   margin-bottom: -1px;
 }
 
@@ -363,8 +372,12 @@ body::after {
 
 .tab-add {
   all: unset;
+  display: flex;
   flex-shrink: 0;
-  align-self: center;
+  align-items: center;
+  /* Where the tabs are and as tall, so its sign sits on their line. */
+  align-self: flex-end;
+  height: 30px;
   padding: 0 12px;
   font-size: 15px;
   color: var(--text-dim);
@@ -375,7 +388,9 @@ body::after {
 .tabs .tab-add {
   position: sticky;
   right: 0;
-  background: var(--bg-elevated);
+  /* Opaque, to hide tabs scrolling under it, in the title bar's own shading
+     so that it does not show as a box. */
+  background: var(--titlebar-bg) bottom / 100% calc(var(--titlebar-h) - 1px);
 }
 
 .tab-add:hover {
