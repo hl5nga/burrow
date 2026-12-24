@@ -34,135 +34,85 @@ fn confirm_exit(confirmed: tauri::State<'_, ConfirmedExit>) {
     confirmed.0.store(true, Ordering::SeqCst);
 }
 
+/// Every command the web side may call. One list for both build kinds; a dev
+/// build adds its own tools at the end.
+macro_rules! commands {
+    ($($dev:path),*) => {
+        tauri::generate_handler![
+            pty::pty_spawn,
+            pty::pty_write,
+            pty::pty_resize,
+            pty::pty_kill,
+            store::store_get,
+            store::store_put,
+            store::config_patch,
+            store::store_take_recoveries,
+            store::keybinding_defaults,
+            stats::stats_record,
+            stats::stats_top,
+            stats::stats_recent,
+            stats::saved_list,
+            stats::saved_add,
+            stats::saved_remove,
+            clip::clip_image_save,
+            clip::clip_text_write,
+            clip::drop_file_prepare,
+            ai::ai_key_saved,
+            ai::ai_key_set,
+            ai::ai_key_clear,
+            ai::ai_complete,
+            usage::usage_sample,
+            secret::ssh_password_saved,
+            secret::ssh_password_clear,
+            secret::ssh_password_provide,
+            usage::usage_install,
+            usage::usage_upgrade_script,
+            usage::usage_uninstall,
+            events::remote_event_stream,
+            events::remote_event_stop,
+            files::fs_list,
+            files::fs_read,
+            files::fs_read_data_uri,
+            files::fs_write,
+            guardrails::guardrail_test,
+            guardrails::guardrail_presets,
+            guardrails::remote_sync_guardrails,
+            guardrails::claude_hook_install,
+            remote::remote_probe,
+            remote::remote_reachable,
+            remote::remote_cwd,
+            resources::resource_sample,
+            tmux::tmux_panes,
+            tmux::tmux_select_pane,
+            tmux::tmux_send_prompt,
+            vpn::vpn_status,
+            vpn::vpn_toggle,
+            vpn::network_fingerprint,
+            network::network_online,
+            vpn::vpn_pre_connect,
+            vpn::vpn_post_disconnect,
+            remote::remote_install_hooks,
+            remote::pty_spawn_ssh,
+            confirm_exit,
+            menu::set_menu_locale,
+            $($dev),*
+        ]
+    };
+}
+
 #[cfg(debug_assertions)]
 fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
-    tauri::generate_handler![
-        pty::pty_spawn,
-        pty::pty_write,
-        pty::pty_resize,
-        pty::pty_kill,
-        store::store_get,
-        store::store_put,
-        store::config_patch,
-        store::store_take_recoveries,
-        store::keybinding_defaults,
-        stats::stats_record,
-        stats::stats_top,
-        stats::stats_recent,
-        stats::saved_list,
-        stats::saved_add,
-        stats::saved_remove,
-        clip::clip_image_save,
-        clip::clip_text_write,
-        clip::drop_file_prepare,
-        ai::ai_key_saved,
-        ai::ai_key_set,
-        ai::ai_key_clear,
-        ai::ai_complete,
-        usage::usage_sample,
-        secret::ssh_password_saved,
-        secret::ssh_password_clear,
-        secret::ssh_password_provide,
-        usage::usage_install,
-        usage::usage_upgrade_script,
-        usage::usage_uninstall,
-        events::remote_event_stream,
-        events::remote_event_stop,
-        files::fs_list,
-        files::fs_read,
-        files::fs_read_data_uri,
-        files::fs_write,
-        guardrails::guardrail_test,
-        guardrails::guardrail_presets,
-        guardrails::remote_sync_guardrails,
-        guardrails::claude_hook_install,
-        remote::remote_probe,
-        remote::remote_reachable,
-        remote::remote_cwd,
-        resources::resource_sample,
-        tmux::tmux_panes,
-        tmux::tmux_select_pane,
-        tmux::tmux_send_prompt,
-        vpn::vpn_status,
-        vpn::vpn_toggle,
-        vpn::network_fingerprint,
-        network::network_online,
-        vpn::vpn_pre_connect,
-        vpn::vpn_post_disconnect,
-        remote::remote_install_hooks,
-        remote::pty_spawn_ssh,
-        confirm_exit,
-        menu::set_menu_locale,
-        devctl::dev_log,
-    ]
+    commands![devctl::dev_log]
 }
 
 #[cfg(not(debug_assertions))]
 fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
-    tauri::generate_handler![
-        pty::pty_spawn,
-        pty::pty_write,
-        pty::pty_resize,
-        pty::pty_kill,
-        store::store_get,
-        store::store_put,
-        store::config_patch,
-        store::store_take_recoveries,
-        store::keybinding_defaults,
-        stats::stats_record,
-        stats::stats_top,
-        stats::stats_recent,
-        stats::saved_list,
-        stats::saved_add,
-        stats::saved_remove,
-        clip::clip_image_save,
-        clip::clip_text_write,
-        clip::drop_file_prepare,
-        ai::ai_key_saved,
-        ai::ai_key_set,
-        ai::ai_key_clear,
-        ai::ai_complete,
-        usage::usage_sample,
-        secret::ssh_password_saved,
-        secret::ssh_password_clear,
-        secret::ssh_password_provide,
-        usage::usage_install,
-        usage::usage_upgrade_script,
-        usage::usage_uninstall,
-        events::remote_event_stream,
-        events::remote_event_stop,
-        files::fs_list,
-        files::fs_read,
-        files::fs_read_data_uri,
-        files::fs_write,
-        guardrails::guardrail_test,
-        guardrails::guardrail_presets,
-        guardrails::remote_sync_guardrails,
-        guardrails::claude_hook_install,
-        remote::remote_probe,
-        remote::remote_reachable,
-        remote::remote_cwd,
-        resources::resource_sample,
-        tmux::tmux_panes,
-        tmux::tmux_select_pane,
-        tmux::tmux_send_prompt,
-        vpn::vpn_status,
-        vpn::vpn_toggle,
-        vpn::network_fingerprint,
-        network::network_online,
-        vpn::vpn_pre_connect,
-        vpn::vpn_post_disconnect,
-        remote::remote_install_hooks,
-        remote::pty_spawn_ssh,
-        confirm_exit,
-        menu::set_menu_locale,
-    ]
+    commands![]
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
         .manage(pty::PtyState::default())
         .manage(events::EventStreams::default())
@@ -197,6 +147,9 @@ pub fn run() {
         .setup(|app| {
             let store = Arc::new(store::Store::open(store::default_root())?);
             store.start_stats_flusher();
+            if let Err(e) = store.merge_shell_commands() {
+                eprintln!("store: cannot merge shell commands: {e}");
+            }
             match hooks::install(store.root()) {
                 Ok(dir) => {
                     pty::set_hook_dir(dir);

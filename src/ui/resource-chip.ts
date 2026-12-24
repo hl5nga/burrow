@@ -18,11 +18,11 @@ export interface ResourceTarget {
   active: boolean;
   /** False while an SSH tab is reconnecting or offline. */
   reachable: boolean;
-  setLevel(level: Level | undefined): void;
 }
 
 const ACTIVE_MS = 5000;
-const BACKGROUND_MS = 30_000;
+/** How long a host whose sample failed is left alone. */
+const RETRY_MS = 30_000;
 
 export function level(percent: number): Level {
   if (percent > 85) return "high";
@@ -36,8 +36,7 @@ const RAM_ICON = `<svg class="rm-icon" viewBox="0 0 16 16" fill="none"><rect x="
 const gb = (bytes: number) => (bytes / 1024 ** 3).toFixed(1);
 
 /**
- * CPU/RAM chips for the active tab's host, polled every 5 seconds; other tabs'
- * hosts are polled every 30 seconds just for their tab dots.
+ * CPU/RAM chips for the active tab's host, polled every 5 seconds.
  */
 export class ResourceMonitor {
   private readonly chips = document.createElement("button");
@@ -90,26 +89,16 @@ export class ResourceMonitor {
   }
 
   private tick() {
-    const all = this.targets();
-    this.active = all.find((t) => t.active);
-    const seen = new Set<string>();
-    for (const t of all) {
-      const key = this.key(t);
-      const hit = this.samples.get(key);
-      t.setLevel(
-        hit && t.reachable
-          ? level(Math.max(hit.sample.cpu, this.memPercent(hit.sample)))
-          : undefined,
-      );
-      if (seen.has(key) && !t.active) continue;
-      seen.add(key);
-      const every = t.active ? ACTIVE_MS : BACKGROUND_MS;
-      if (!t.reachable || this.inFlight.has(key)) continue;
-      const failed = this.failedAt.get(key);
-      if (failed && Date.now() - failed < BACKGROUND_MS) continue;
-      if (hit && Date.now() - hit.at < every) continue;
-      void this.fetch(t, key);
-    }
+    const target = this.targets().find((t) => t.active);
+    this.active = target;
+    if (!target?.reachable) return;
+    const key = this.key(target);
+    if (this.inFlight.has(key)) return;
+    const failed = this.failedAt.get(key);
+    if (failed && Date.now() - failed < RETRY_MS) return;
+    const hit = this.samples.get(key);
+    if (hit && Date.now() - hit.at < ACTIVE_MS) return;
+    void this.fetch(target, key);
   }
 
   private async fetch(t: ResourceTarget, key: string) {

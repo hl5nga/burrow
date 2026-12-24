@@ -24,7 +24,7 @@
 }
 
 .ai-bar .ai-input,
-.settings-dialog .ai-input {
+.settings-page .ai-input {
   flex: 1;
   min-width: 0;
   padding: 7px 9px;
@@ -38,7 +38,7 @@
 }
 
 .ai-bar .ai-input:focus,
-.settings-dialog .ai-input:focus {
+.settings-page .ai-input:focus {
   border-color: color-mix(in srgb, var(--amber) 55%, transparent);
 }
 
@@ -272,4 +272,9 @@
 .ai-check {
   display: block;
   margin-bottom: 8px;
+}
+
+/* No API key: nothing to ask with (Settings → AI adds one). */
+.ai-bar.no-key {
+  display: none;
 }

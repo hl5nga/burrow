@@ -1,7 +1,8 @@
 .palette-overlay {
   position: fixed;
   inset: 0;
-  z-index: 800;
+  /* Over the full-window launcher (950). */
+  z-index: 970;
   display: flex;
   justify-content: center;
   align-items: flex-start;

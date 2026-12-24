@@ -11,7 +11,7 @@ import { showToast } from "./toast";
 import { checkReachable, type Reachability } from "./reachability";
 import { guardPaste } from "./paste-guard";
 import { SingleFlight } from "./single-flight";
-import type { Level, ResourceTarget } from "./resource-chip";
+import type { ResourceTarget } from "./resource-chip";
 import { t } from "../i18n";
 
 export type SessionTransport = "ssh" | "mosh";
@@ -64,6 +64,8 @@ interface Tab {
   vpnDisconnectCmd?: string;
   /** Runs when the tab is closed (a connection picker tab cancels its picker). */
   onClose?: () => void;
+  /** What this tab's agents are doing, shown in its dot. */
+  agent?: { kind: string; title?: string };
 }
 
 /** What tab-level observers (the agent monitor) get to see of a tab. */
@@ -73,7 +75,7 @@ export interface TabRef {
   session(): TerminalSession | undefined;
   isActive(): boolean;
   select(): void;
-  /** Adds, updates or removes (undefined) a small badge next to the label. */
+  /** Shows an agent state in the tab's dot; undefined goes back to the plain dot. */
   setBadge(kind: string | undefined, title?: string): void;
 }
 
@@ -145,14 +147,9 @@ export class TabManager {
         isActive: () => tab === this.active,
         select: () => this.tabs.includes(tab) && this.activate(tab),
         setBadge: (kind, title) => {
-          let badge = tab.element.querySelector<HTMLElement>(".agent-badge");
-          if (!kind) return badge?.remove();
-          if (!badge) {
-            badge = document.createElement("span");
-            tab.element.insertBefore(badge, tab.label.nextSibling);
-          }
-          badge.className = `agent-badge state-mark ${kind}`;
-          badge.title = title ?? "";
+          // "unknown" says nothing the plain dot doesn't.
+          tab.agent = kind && kind !== "unknown" ? { kind, title } : undefined;
+          this.paintDot(tab);
         },
       };
       this.refs.set(tab, ref);
@@ -355,30 +352,13 @@ export class TabManager {
     for (const tab of this.tabs) tab.session?.setTheme(themeId);
   }
 
-  /** Each tab's host for the CPU/RAM monitor, with a hook for its tab dot. */
+  /** Each tab's host, for the CPU/RAM and usage monitors. */
   resourceTargets(): ResourceTarget[] {
     return this.tabs.map((tab) => ({
       profileId: tab.connection?.profileId,
       label: tab.title ?? t("launcher.thisMac"),
       active: tab === this.active,
       reachable: !tab.connection || tab.connection.state === "connected",
-      // The tab's one status dot: connection trouble wins in CSS, otherwise
-      // the host's CPU/RAM level colors it.
-      setLevel: (value: Level | undefined) => {
-        const dot = tab.element.querySelector<HTMLElement>(".dot");
-        if (!dot) return;
-        for (const level of ["ok", "warn", "high"]) dot.classList.remove(`lvl-${level}`);
-        if (!value) {
-          dot.removeAttribute("title");
-          return;
-        }
-        dot.classList.add(`lvl-${value}`);
-        dot.title = {
-          ok: t("tabs.resourceOk"),
-          warn: t("tabs.resourceWarn"),
-          high: t("tabs.resourceHigh"),
-        }[value];
-      },
     }));
   }
 
@@ -768,10 +748,24 @@ export class TabManager {
     const c = tab.connection;
     if (!c) return;
     c.state = state;
-    const dot = tab.element.querySelector(".dot");
-    dot?.classList.toggle("reconnecting", state === "reconnecting" || state === "connecting");
-    dot?.classList.toggle("offline", state === "offline" || state === "stopped");
+    this.paintDot(tab);
     if (tab === this.active) this.events.onActiveConnection({ ...c });
+  }
+
+  /** The tab's one mark: connection trouble first, else what its agents are doing. */
+  private paintDot(tab: Tab) {
+    const dot = tab.element.querySelector<HTMLElement>(".dot");
+    if (!dot) return;
+    const state = tab.connection?.state;
+    const trouble =
+      state === "offline" || state === "stopped"
+        ? "offline"
+        : state === "reconnecting" || state === "connecting"
+          ? "reconnecting"
+          : "";
+    const agent = trouble ? undefined : tab.agent;
+    dot.className = agent ? `dot state-mark ${agent.kind}` : trouble ? `dot ${trouble}` : "dot";
+    dot.title = agent?.title ?? "";
   }
 
   private renderLabel(tab: Tab) {

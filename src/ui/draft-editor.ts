@@ -21,6 +21,8 @@ import {
 import { guardPaste } from "./paste-guard";
 import { shellQuote } from "./shell-quote";
 import { showToast } from "./toast";
+import { el } from "./dom";
+import { openOnly, registerOverlay, type Overlay } from "./overlays";
 
 const MODE_KEY = "burrow.draft.modal";
 const POS_KEY = "burrow.draft.pos";
@@ -33,13 +35,6 @@ interface Deps {
   targetsFor(profileId: string): Promise<AssignTarget[]>;
   preparePaths(paths: string[]): Promise<string[]>;
   clipboardImagePath(): Promise<string | undefined>;
-}
-
-function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, text?: string) {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  if (text !== undefined) node.textContent = text;
-  return node;
 }
 
 function remember<T>(key: string, read: (raw: string) => T | undefined, fallback: T): T {
@@ -60,15 +55,17 @@ function store(key: string, value: string) {
 }
 
 /**
- * The Draft editor: a roomy place to write a prompt, with five saved slots in
- * the status bar. Closing it never loses the text (it is saved as you type),
+ * The Draft editor: a roomy place to write a prompt, with five saved slots,
+ * opened from a button in the status bar. Closing it never loses the text (it
+ * is saved as you type),
  * and clicking outside it does nothing. It can float beside the terminal
  * (default) or sit in front of a dimmed screen (modal).
  */
-export class DraftEditor {
-  /** The `+ 1 2 3 4 5` chips for the status bar. */
+export class DraftEditor implements Overlay {
+  /** The editor's button for the status bar. */
   readonly chips = el("div", "seg drafts");
-  private readonly plus = el("button", "draft-chip plus", "+");
+  private readonly plus = el("button", "draft-chip plus");
+  private readonly plusLabel = el("span");
   private readonly hotkey = el("span", "draft-hotkey");
   private hotkeyLabel = "";
   private readonly slotChips: HTMLButtonElement[] = [];
@@ -88,8 +85,7 @@ export class DraftEditor {
   private readonly area = el("textarea", "draft-text");
   private readonly stats = el("span", "draft-stats");
   private readonly message = el("div", "draft-message");
-  private readonly slotLabel = el("label", "draft-label");
-  private readonly slotSelect = el("select", "draft-select slot");
+  private readonly slotLabel = el("span", "draft-label");
   private readonly clearButton = el("button", "btn ghost");
   private readonly saveButton = el("button", "btn ghost");
   private readonly sendButton = el("button", "btn");
@@ -102,19 +98,16 @@ export class DraftEditor {
   private busy = false;
 
   constructor(private readonly deps: Deps) {
+    registerOverlay(this);
     this.plus.type = "button";
     this.plus.addEventListener("click", () => this.toggle());
-    this.plus.append(this.hotkey);
+    this.plus.append(this.plusLabel, this.hotkey);
     this.chips.append(this.plus);
     for (let i = 0; i < SLOT_COUNT; i++) {
       const chip = el("button", "draft-chip", String(i + 1));
       chip.type = "button";
-      chip.addEventListener("click", (e) => {
-        if (e.altKey && this.data.slots[i]) void this.sendSlot(i);
-        else this.show(i);
-      });
+      chip.addEventListener("click", (e) => this.pressSlot(i, e.altKey));
       this.slotChips.push(chip);
-      this.chips.append(chip);
     }
 
     this.modeButton.type = "button";
@@ -152,14 +145,6 @@ export class DraftEditor {
     this.area.addEventListener("paste", (e) => this.onPaste(e));
 
     const foot = el("div", "draft-foot");
-    this.slotLabel.htmlFor = "draft-slot";
-    this.slotSelect.id = "draft-slot";
-    this.slotSelect.addEventListener("change", () => {
-      const value = this.slotSelect.value;
-      this.data.current.slot = value === "" ? null : Number(value);
-      this.updateSlotControls();
-      this.scheduleSave();
-    });
     this.clearButton.type = "button";
     this.clearButton.addEventListener("click", () => this.clearSelectedSlot());
     this.saveButton.type = "button";
@@ -167,7 +152,7 @@ export class DraftEditor {
     this.sendButton.type = "button";
     this.sendButton.addEventListener("click", () => void this.send());
     const slotBox = el("div", "draft-slotbox");
-    slotBox.append(this.slotLabel, this.slotSelect, this.clearButton);
+    slotBox.append(this.slotLabel, ...this.slotChips, this.clearButton);
     const actions = el("div", "draft-actions");
     actions.append(this.saveButton, this.sendButton);
     foot.append(slotBox, this.stats, actions);
@@ -198,7 +183,7 @@ export class DraftEditor {
     this.renderChips();
   }
 
-  /** The shortcut that opens the editor, shown beside the `+` chip ("" when unbound). */
+  /** The shortcut that opens the editor, shown on its button ("" when unbound). */
   setHotkey(label: string) {
     this.hotkeyLabel = label;
     this.hotkey.textContent = label;
@@ -221,7 +206,7 @@ export class DraftEditor {
 
   // ---------- open / close ----------
 
-  /** The shortcut and the `+` chip: open it, or put it away when it has focus. */
+  /** The shortcut and the status-bar button: open it, or put it away when it has focus. */
   toggle() {
     if (this.shown && this.win.contains(document.activeElement)) this.hide();
     else this.show();
@@ -230,6 +215,7 @@ export class DraftEditor {
   /** Opens the editor. With a slot number: that slot's draft (or, if it is empty, the place to save to). */
   show(slot?: number) {
     if (slot !== undefined) this.loadSlot(slot);
+    openOnly(this);
     this.shown = true;
     this.win.hidden = false;
     this.backdrop.hidden = !this.modal;
@@ -247,7 +233,22 @@ export class DraftEditor {
     this.area.setSelectionRange(at, at);
   }
 
+  close() {
+    this.hide();
+  }
+
+  /** Closed for another overlay; what was typed is already saved. */
+  dismiss() {
+    this.putAway();
+  }
+
   hide() {
+    if (!this.shown) return;
+    this.putAway();
+    this.deps.activeSession()?.focus();
+  }
+
+  private putAway() {
     if (!this.shown) return;
     this.flush();
     this.shown = false;
@@ -256,7 +257,6 @@ export class DraftEditor {
     this.recentMenu.hidden = true;
     this.setDropHover(false);
     this.renderChips();
-    this.deps.activeSession()?.focus();
   }
 
   /** The active tab changed: its host decides which windows can be targeted. */
@@ -349,7 +349,24 @@ export class DraftEditor {
     await this.deliver(this.area.value, this.targetSelect.value || null, true);
   }
 
-  /** ⌥-click on a slot chip: send that slot as it is, to the window it names. */
+  /**
+   * A slot button: ⌥ sends it as it is; otherwise it is opened (an empty one
+   * becomes where Save goes, and pressing it again goes back to "first free").
+   */
+  private pressSlot(index: number, send: boolean) {
+    if (send && this.data.slots[index]) return void this.sendSlot(index);
+    // What was just typed, before loading replaces it.
+    this.flush();
+    if (this.data.current.slot === index && !this.data.slots[index]) {
+      this.data.current.slot = null;
+      this.updateSlotControls();
+      this.persist();
+      return;
+    }
+    this.show(index);
+  }
+
+  /** ⌥-click on a slot: send that slot as it is, to the window it names. */
   private async sendSlot(index: number) {
     const slot = this.data.slots[index];
     if (!slot) return;
@@ -419,8 +436,7 @@ export class DraftEditor {
     const text = this.area.value;
     if (isBlank(text)) return this.say(t("draft.empty"));
     this.flush();
-    const wanted = this.slotSelect.value === "" ? null : Number(this.slotSelect.value);
-    const { index, replaces } = pickSlot(this.data.slots, wanted);
+    const { index, replaces } = pickSlot(this.data.slots, this.data.current.slot);
     // Updating the slot this draft came from needs no question; replacing another does.
     if (replaces && replaces.text !== text && index !== this.data.current.slot) {
       const choice = await chooseDialog(
@@ -438,7 +454,6 @@ export class DraftEditor {
     this.data.current.slot = index;
     this.data.current.target = target;
     this.updateSlotControls();
-    this.renderChips();
     this.persist();
     this.say(t("draft.savedTo", { n: String(index + 1) }));
   }
@@ -449,24 +464,14 @@ export class DraftEditor {
     this.data = clearSlot(this.data, index, Date.now());
     this.data.current.slot = null;
     this.updateSlotControls();
-    this.renderChips();
     this.persist();
     this.say(t("draft.cleared", { n: String(index + 1) }));
   }
 
   private updateSlotControls() {
-    this.slotSelect.replaceChildren();
-    const auto = el("option", undefined, t("draft.slotAuto"));
-    auto.value = "";
-    this.slotSelect.append(auto);
-    for (let i = 0; i < SLOT_COUNT; i++) {
-      const o = el("option", undefined, `${i + 1}${this.data.slots[i] ? " •" : ""}`);
-      o.value = String(i);
-      this.slotSelect.append(o);
-    }
     const slot = this.data.current.slot;
-    this.slotSelect.value = slot === null ? "" : String(slot);
     this.clearButton.disabled = slot === null || !this.data.slots[slot];
+    this.renderChips();
   }
 
   private renderChips() {
@@ -474,7 +479,7 @@ export class DraftEditor {
     this.slotChips.forEach((chip, i) => {
       const slot = this.data.slots[i];
       chip.classList.toggle("filled", !!slot);
-      chip.classList.toggle("active", this.shown && this.data.current.slot === i);
+      chip.classList.toggle("active", this.data.current.slot === i);
       chip.title = slot
         ? t("draft.chipFilled", { n: String(i + 1), text: preview(slot.text) })
         : t("draft.chipEmpty", { n: String(i + 1) });
@@ -524,7 +529,6 @@ export class DraftEditor {
     this.area.value = text;
     this.updateStats();
     this.updateSlotControls();
-    this.renderChips();
     void this.refreshTargets();
     this.persist();
     this.area.focus();
@@ -675,6 +679,7 @@ export class DraftEditor {
 
   private retranslate() {
     this.titleText.textContent = t("draft.title");
+    this.plusLabel.textContent = `✎ ${t("draft.button")}`;
     this.setHotkey(this.hotkeyLabel);
     this.recentButton.textContent = t("draft.recent");
     this.refreshButton.title = t("draft.refreshTargets");

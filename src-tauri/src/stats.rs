@@ -267,6 +267,7 @@ pub fn saved_add(
         id: format!("{:x}-{}", now_ms(), file.commands.len()),
         command,
         host,
+        ..Default::default()
     };
     file.commands.push(entry.clone());
     store.save(&file).map_err(|e| e.to_string())?;
@@ -440,16 +441,19 @@ mod tests {
                     id: "1".into(),
                     command: "htop".into(),
                     host: None,
+                    ..Default::default()
                 },
                 SavedCommand {
                     id: "2".into(),
                     command: "docker ps".into(),
                     host: Some("prod".into()),
+                    ..Default::default()
                 },
                 SavedCommand {
                     id: "3".into(),
                     command: "make".into(),
                     host: Some("local".into()),
+                    ..Default::default()
                 },
             ],
             ..Default::default()

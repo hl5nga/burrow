@@ -18,6 +18,7 @@ import { notify } from "./notify-settings";
 import type { StoredCommand } from "./command-validation";
 import type { TabObserver, TabRef } from "./tabs";
 import { t, onLocaleChange } from "../i18n";
+import { openOnly, registerOverlay, type Overlay } from "./overlays";
 
 /** Tier 1: an agent seen on a tab's own screen. */
 interface TabAgent {
@@ -146,7 +147,7 @@ function elapsed(since: number): string {
  * competes with typing). Tier 2 asks each SSH host's tmux server for all of its
  * panes over the side channel, so agents in background panes show up too.
  */
-export class AgentMonitor implements TabObserver {
+export class AgentMonitor implements Overlay, TabObserver {
   private classifier = new AgentClassifier({});
   private readonly agents = new Map<number, TabAgent>();
   /** Keyed by `${profileId} ${pane id}`. */
@@ -204,6 +205,7 @@ export class AgentMonitor implements TabObserver {
     });
     this.overlay.tabIndex = -1;
     document.body.append(this.overlay);
+    registerOverlay(this);
     // Set directly rather than through retranslate() below: that also calls
     // updateBadges(), which fires the onUpdate callback (main.ts's
     // updateAgentStatusBar) — main.ts calls `new AgentMonitor(...)` as
@@ -252,6 +254,7 @@ export class AgentMonitor implements TabObserver {
   }
 
   open() {
+    openOnly(this);
     this.overlay.hidden = false;
     this.render();
     this.overlay.focus();
@@ -267,6 +270,11 @@ export class AgentMonitor implements TabObserver {
       .find((t) => t.isActive())
       ?.session()
       ?.focus();
+  }
+
+  /** Closed for another overlay: focus is its business. */
+  dismiss() {
+    this.hide();
   }
 
   private hide() {

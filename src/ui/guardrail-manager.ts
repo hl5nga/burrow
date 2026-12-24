@@ -2,6 +2,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { chooseDialog } from "./dialog";
 import { showToast } from "./toast";
 import { t, onLocaleChange } from "../i18n";
+import type { SettingsPage } from "./settings-window";
+import { el } from "./dom";
 
 interface Rule {
   id: string;
@@ -22,13 +24,6 @@ export interface ActiveTarget {
   foreignShell: boolean;
 }
 
-function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, text?: string) {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  if (text !== undefined) node.textContent = text;
-  return node;
-}
-
 const blankRule = (): Rule => ({
   id: "",
   pattern: "",
@@ -37,9 +32,10 @@ const blankRule = (): Rule => ({
   enabled: true,
 });
 
-/** CRUD for guardrails.json, plus the Claude Code hook install. */
-export class GuardrailManager {
-  private readonly overlay = el("div", "manager-overlay");
+/** Settings → Guardrails: CRUD for guardrails.json, plus the Claude Code hook install. */
+export class GuardrailManager implements SettingsPage {
+  readonly element = el("div", "manager");
+  private editing = false;
   private readonly list = el("div", "mgmt-rows");
   private readonly count = el("span", "mgmt-count");
   private readonly form = el("form", "mgmt-form");
@@ -57,10 +53,8 @@ export class GuardrailManager {
   private error = "";
   private matched = new Set<string>();
   private invalid = new Set<string>();
-  private onClose: () => void = () => {};
 
   constructor(private readonly activeTarget: () => ActiveTarget | undefined) {
-    const box = el("div", "manager");
     const listPane = el("div", "mgmt-list");
     const head = el("div", "mgmt-list-head");
     this.title.append(this.titleText, this.count);
@@ -74,19 +68,7 @@ export class GuardrailManager {
     probeField.append(this.probe, this.probeResult);
 
     listPane.append(head, probeField, this.list, this.claudeSection());
-    box.append(listPane, this.form);
-    this.overlay.append(box);
-    this.overlay.hidden = true;
-    document.body.append(this.overlay);
-    this.overlay.addEventListener("mousedown", (e) => {
-      if (e.target === this.overlay) this.close();
-    });
-    this.overlay.addEventListener("keydown", (e) => {
-      if (e.key === "Escape" && !e.isComposing) {
-        e.preventDefault();
-        this.close();
-      }
-    });
+    this.element.append(listPane, this.form);
     this.form.addEventListener("submit", (e) => {
       e.preventDefault();
       void this.save();
@@ -111,27 +93,23 @@ export class GuardrailManager {
     this.renderForm();
   }
 
-  get isOpen() {
-    return !this.overlay.hidden;
-  }
-
-  async open(onClose?: () => void) {
-    this.onClose = onClose ?? (() => {});
+  async show() {
     const file = await invoke<{ rules: Rule[] }>("store_get", { kind: "guardrails" });
     this.rules = file.rules;
-    this.overlay.hidden = false;
-    this.edit(this.rules[0] ?? blankRule());
+    // Coming back from another page keeps the form as it was being typed.
+    if (this.editing) this.renderList();
+    else this.edit(this.rules[0] ?? blankRule());
     await this.test();
   }
 
-  close() {
-    this.overlay.hidden = true;
-    this.onClose();
+  hide(closing: boolean) {
+    if (closing) this.editing = false;
   }
 
   private edit(rule: Rule) {
     this.draft = { ...rule };
     this.error = "";
+    this.editing = true;
     this.renderList();
     this.renderForm();
   }

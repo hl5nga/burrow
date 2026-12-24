@@ -24,35 +24,24 @@
 }
 
 .freq-panel-head {
-  padding: 10px 14px 12px;
+  display: flex;
+  gap: 8px;
+  padding: 8px 10px;
   border-bottom: 1px solid var(--border);
 }
 
-.scope-tabs {
-  display: flex;
-  gap: 3px;
-  padding: 3px;
-  background: var(--bg-panel);
-  border-radius: 8px;
-}
-
-.scope-tabs .st {
-  all: unset;
+.freq-scope {
   flex: 1;
-  padding: 6px 4px;
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
   font-family: var(--ui);
   font-size: 12px;
   font-weight: 600;
-  color: var(--text-dim);
-  text-align: center;
-  border-radius: 6px;
-  cursor: default;
-}
-
-.scope-tabs .st.active {
-  color: var(--amber);
-  background: var(--bg-elevated);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--amber) 28%, transparent);
+  color: var(--text-hi);
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 7px;
 }
 
 .freq-list {
@@ -201,11 +190,9 @@
 }
 
 .scope-hint {
-  margin-top: 6px;
-  font-family: var(--mono);
-  font-size: 11px;
-  color: var(--text-dim);
-  text-align: center;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 /* Drag handle on the panel's left edge: a wide invisible hit area that shows a
@@ -280,24 +267,25 @@
 .freq-add {
   padding: 8px 10px 0;
 }
+.freq-add.closed,
 .freq-add[hidden],
-.freq-add-form[hidden],
-.freq-add-open[hidden] {
+.freq-add-form[hidden] {
   display: none;
 }
 .freq-add-open {
   all: unset;
-  display: block;
-  width: 100%;
-  padding: 6px 0;
+  box-sizing: border-box;
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  height: 28px;
+  padding: 0 10px;
   font-family: var(--ui);
   font-size: 12px;
   font-weight: 600;
   color: var(--amber);
-  text-align: center;
   border: 1px dashed color-mix(in srgb, var(--amber) 35%, transparent);
-  border-radius: 8px;
-  box-sizing: border-box;
+  border-radius: 7px;
   cursor: default;
 }
 .freq-add-open:hover {
@@ -387,27 +375,3 @@
 }
 
 /* Promotion threshold stepper in the footer */
-.thr-label {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-.thr-btn {
-  all: unset;
-  width: 16px;
-  height: 16px;
-  font-size: 12px;
-  line-height: 16px;
-  text-align: center;
-  color: var(--text-dim);
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  cursor: default;
-}
-.thr-btn:hover:not(:disabled) {
-  color: var(--amber);
-  border-color: var(--amber);
-}
-.thr-btn:disabled {
-  opacity: 0.35;
-}

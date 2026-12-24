@@ -16,6 +16,7 @@ import { shellQuote } from "./shell-quote";
 import { showToast } from "./toast";
 import { VIEWER_SIZES, saveViewerLevel, viewer, viewerSizePx } from "./text-settings";
 import { t, onLocaleChange } from "../i18n";
+import { el } from "./dom";
 
 interface Entry {
   name: string;
@@ -28,13 +29,6 @@ type FileContent =
   | { kind: "text"; text: string; size: number; utf8: boolean }
   | { kind: "tooLarge"; size: number }
   | { kind: "binary"; size: number };
-
-function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, text?: string) {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  if (text !== undefined) node.textContent = text;
-  return node;
-}
 
 /** Kept in step with `EDITABLE` in src-tauri/src/files.rs. */
 const EDITABLE = ["md", "markdown", "txt", "json", "yml", "yaml", "toml", "ini", "conf", "env"];

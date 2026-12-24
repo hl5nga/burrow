@@ -18,7 +18,9 @@ import { VpnChip } from "./ui/vpn-chip";
 import { ResourceMonitor } from "./ui/resource-chip";
 import { UsageMonitor } from "./ui/usage-chip";
 import { TaskPanel } from "./ui/task-panel";
-import { SettingsPanel } from "./ui/settings-panel";
+import { SettingsPages } from "./ui/settings-panel";
+import { SettingsWindow } from "./ui/settings-window";
+import { watchEscape } from "./ui/overlays";
 import { askSshPassword } from "./ui/password-dialog";
 import { showToast } from "./ui/toast";
 import { copyText, selectedText } from "./ui/clipboard";
@@ -109,7 +111,9 @@ let lastContext: SessionContext | undefined;
 
 function showConnection(connection: Connection | undefined) {
   lastConnection = connection;
-  status.transport.hidden = !connection;
+  // Only worth a place when something is wrong (or still being set up).
+  status.transport.hidden = !connection || connection.state === "connected";
+  status.host.title = lastContext?.host ?? "";
   if (!connection) return;
   const name = connection.transport === "mosh" ? "Mosh" : "SSH";
   const state = connectionStateLabel(connection.state);
@@ -118,11 +122,10 @@ function showConnection(connection: Connection | undefined) {
   // Down (or retrying): the chip is a button that reconnects right now.
   const down = connection.state !== "connected" && connection.state !== "connecting";
   if (down) status.transport.textContent += " · ↻";
-  status.transport.title = down
-    ? t("statusbar.reconnectHint")
-    : connection.transport === "mosh"
-      ? t("statusbar.moshTitle")
-      : t("statusbar.sshTitle");
+  const kind = connection.transport === "mosh" ? "statusbar.moshTitle" : "statusbar.sshTitle";
+  status.transport.title = down ? t("statusbar.reconnectHint") : t(kind);
+  // With the chip gone, the host's tooltip says how it is connected.
+  status.host.title = `${lastContext?.host ?? ""} · ${t(kind)}`;
 }
 status.transport.addEventListener("click", () => {
   if (tabs.reconnectNow()) showToast(t("statusbar.reconnectingNow"));
@@ -150,6 +153,8 @@ function showContext(context: SessionContext | undefined) {
   status.cwd.title = context?.cwd ?? "";
   status.branch.title = branch;
   status.host.title = context?.host ?? "";
+  // showConnection adds how it is connected to the host's tooltip.
+  showConnection(lastConnection);
 }
 
 const tabs = new TabManager(
@@ -211,7 +216,6 @@ new ResizeObserver(() => agentBar.fit()).observe(status.agentsStatus.parentEleme
 // Never unsubscribed: main.ts's status bar lives for the app's lifetime.
 onLocaleChange(() => {
   showContext(lastContext);
-  showConnection(lastConnection);
   agentBar.fit();
 });
 // Dev builds: lets scripts/devctl read terminal state (e.g. `devctl screen`).
@@ -228,23 +232,20 @@ const resources = new ResourceMonitor(app.querySelector<HTMLElement>(".res-mini"
 const usage = new UsageMonitor(app.querySelector<HTMLElement>(".res-mini")!, () =>
   tabs.resourceTargets(),
 );
-const settings = new SettingsPanel(
-  (themeId) => tabs.applyTheme(themeId),
-  (fontSize, lineHeight) => tabs.applyTextSettings(fontSize, lineHeight),
-);
 const connect = (profile: StoredCommand) => void connectProfile(tabs, profile, vpn);
+const focusTerminal = () => activeSession()?.focus();
+const settings = new SettingsWindow(focusTerminal);
+const manager = new CommandManager(connect, settings);
 const guardrails = new GuardrailManager(() => tabs.activeTarget());
-const manager = new CommandManager(
-  connect,
-  () => void guardrails.open(() => activeSession()?.focus()),
-  // `keys` is created below; this only runs on a click, long after.
-  () => keys.open(() => activeSession()?.focus()),
-);
 const palette = new CommandPalette(
   activeSession,
-  (id) => manager.open(id, () => activeSession()?.focus()),
+  (id) => manager.open(id),
   connect,
+  // `frequent` is created below; these only run on a key press, long after.
+  (command) => frequent.saveCommand(command),
+  () => showToast(t("palette.savedToast")),
 );
+watchEscape();
 const files = new FileBrowser(app.querySelector<HTMLElement>(".workspace")!, () => ({
   target: tabs.activeTarget(),
   session: activeSession(),
@@ -286,7 +287,7 @@ const taskPanel = new TaskPanel(agents, activeProfileId);
 frequent.attachTasks(taskPanel);
 const askAi = new AiSuggest({
   getSession: activeSession,
-  openSettings: () => settings.open(),
+  openSettings: () => settings.open("ai"),
   saveCommand: (cmd) => frequent.saveCommand(cmd),
 });
 frequent.attachAi(askAi);
@@ -299,7 +300,6 @@ const keys = new Keybindings({
   altScreen: () => activeSession()?.term.buffer.active.type === "alternate",
   inTerminal,
 });
-const focusTerminal = () => activeSession()?.focus();
 keys.register({
   id: "toggle-command-palette",
   label: t("keybindings.actions.commandPalette"),
@@ -318,15 +318,12 @@ keys.register({
 keys.register({
   id: "open-command-manager",
   label: t("keybindings.actions.commandManager"),
-  run: () => {
-    if (manager.isOpen) manager.close();
-    else void manager.open(undefined, focusTerminal);
-  },
+  run: () => settings.toggle(),
 });
 keys.register({
   id: "open-keybindings",
   label: t("keybindings.actions.keybindingSettings"),
-  run: () => (keys.isOpen ? keys.close() : keys.open(focusTerminal)),
+  run: () => (settings.isShowing("shortcuts") ? settings.close() : settings.open("shortcuts")),
 });
 keys.register({
   id: "ask-ai",
@@ -381,14 +378,23 @@ keys.register({
     void session.copySelection();
   },
 });
-keys.addToggle(
-  t("keybindings.toggles.copyOnSelect"),
-  () => tabs.copyOnSelect,
-  (on) => {
+const pages = new SettingsPages({
+  applyTheme: (themeId) => tabs.applyTheme(themeId),
+  applyText: (fontSize, lineHeight) => tabs.applyTextSettings(fontSize, lineHeight),
+  copyOnSelect: () => tabs.copyOnSelect,
+  setCopyOnSelect: (on) => {
     tabs.copyOnSelect = on;
     void patchConfig({ copyOnSelect: on });
   },
-);
+  thresholdChanged: () => void frequent.refresh(),
+  aiChanged: () => void askAi.refresh(),
+});
+settings.add("general", pages.general);
+settings.add("appearance", pages.appearance);
+settings.add("connections", manager);
+settings.add("shortcuts", keys);
+settings.add("guardrails", guardrails);
+settings.add("ai", pages.ai);
 keys.onChange(() => {
   drafts.setHotkey(keys.label("toggle-draft-editor"));
   frequent.setHotkey(keys.label("toggle-frequent-panel"));
@@ -402,34 +408,22 @@ void listen("network-changed", () => tabs.networkChanged());
 showStoreRecoveries();
 
 /**
- * The connection list's "＋ 새 연결" button: the same SSH-profile form ⌘,
- * opens (pre-filled as a new profile). Resolves once the user connects
+ * The connection list's "＋ 새 연결" button: Settings → Connections with a
+ * new profile filled in. Resolves once the user connects
  * something from it — any profile, not just the one just created — or
  * undefined if they close the form without connecting.
  */
 function openNewSshProfile(): Promise<LauncherEntry | undefined> {
   return new Promise((resolve) => {
     let profile: StoredCommand | undefined;
-    let attempted: Promise<unknown> | undefined;
-    // Overrides the shared `connect` for just this manager session, so we can
-    // await the actual connection attempt instead of the fire-and-forget
-    // `connect` wrapper every other caller uses.
-    manager.connectOverride = (p) => {
-      profile = p;
-      attempted = connectProfile(tabs, p, vpn);
-    };
-    void manager.open({ type: "ssh-profile" }, () => {
-      void (async () => {
-        try {
-          await attempted;
-        } catch {
-          // connectProfile already reports its own failures via toast.
-        }
-        // Only a tab that actually opened counts as "handled"; a failed
-        // attempt (offline host, cancelled hook install, …) returns to the list.
-        resolve(profile && tabs.activeSession() ? { kind: "ssh", profile } : undefined);
-      })();
-    });
+    // Only notes which profile was picked: the list's caller opens the entry it
+    // gets back, the same way as for a row that was already there. Without one
+    // (the form was closed) the list comes back.
+    manager.open(
+      { type: "ssh-profile" },
+      () => resolve(profile && { kind: "ssh", profile }),
+      (picked) => (profile = picked),
+    );
   });
 }
 
@@ -438,10 +432,10 @@ async function openEntry(entry: LauncherEntry) {
   else await connectProfile(tabs, entry.profile, vpn);
 }
 
-/** Launcher's edit-icon click: opens the profile in the command manager
- * (the same form ⌘, does), the launcher itself hidden underneath. */
+/** Launcher's edit-icon click: opens the profile in Settings → Connections,
+ * over the launcher. */
 function editProfile(profile: StoredCommand, onDone: () => void) {
-  void manager.open(profile.id, onDone);
+  manager.open(profile.id, onDone);
 }
 
 /**
@@ -454,7 +448,7 @@ async function start() {
   // doesn't flash at the default before jumping to the saved size.
   await loadTextSettings();
   await loadAiSettings();
-  askAi.refresh();
+  void askAi.refresh();
   await loadTheme();
   await loadLocale();
   await loadNotifySettings();

@@ -1,3 +1,4 @@
+import { invoke } from "@tauri-apps/api/core";
 import { getLocale, LOCALES, onLocaleChange, saveLocale, t } from "../i18n";
 import { FLAG, LABEL } from "./language-chip";
 import { current as theme, saveTheme, THEMES } from "./theme-settings";
@@ -16,6 +17,8 @@ import {
   type Provider,
 } from "./ai-settings";
 import { showToast } from "./toast";
+import { patchConfig } from "./config";
+import type { SettingsPage } from "./settings-window";
 import { notify, saveNotifySettings } from "./notify-settings";
 import {
   current as text,
@@ -25,101 +28,84 @@ import {
   lineHeightFor,
   saveTextSettings,
 } from "./text-settings";
+import { el } from "./dom";
 
-function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, content?: string) {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  if (content !== undefined) node.textContent = content;
-  return node;
+export interface SettingsDeps {
+  /** Applies a theme to the open terminals (the page's own colors change in saveTheme). */
+  applyTheme(themeId: string): void;
+  /** Applies text size (px) and line height (multiplier) to the open terminals. */
+  applyText(fontSize: number, lineHeight: number): void;
+  copyOnSelect(): boolean;
+  setCopyOnSelect(on: boolean): void;
+  /** How often a command must run to be listed by itself changed. */
+  thresholdChanged(): void;
+  /** The AI provider, model or key changed. */
+  aiChanged(): void;
 }
 
-/**
- * Burrow → Settings…: language, color theme, and terminal text size and line
- * spacing in one place. It drives the same settings the corner chips do
- * (changes apply at once and are saved), so the two never disagree.
- */
-export class SettingsPanel {
-  private overlay?: HTMLElement;
-  /** Whether each provider has a key in the Keychain (the key itself is never readable). */
-  private keyState: Partial<Record<Provider, boolean>> = {};
+const MAX_THRESHOLD = 20;
+
+/** One scrolling page of settings, rebuilt when shown or changed. */
+class Page implements SettingsPage {
+  readonly element = el("div", "settings-page");
 
   constructor(
-    /** Applies a theme to the open terminals (the page's own colors change in saveTheme). */
-    private readonly applyTheme: (themeId: string) => void,
-    /** Applies text size (px) and line height (multiplier) to the open terminals. */
-    private readonly applyText: (fontSize: number, lineHeight: number) => void,
+    private readonly sections: () => HTMLElement[],
+    private readonly load: () => Promise<void> = async () => {},
   ) {
     // Lives for the app's lifetime (a top-level singleton, see main.ts).
     onLocaleChange(() => this.render());
   }
 
-  open() {
-    if (this.overlay) return;
-    const previous = document.activeElement as HTMLElement | null;
-    const overlay = el("div", "dialog-overlay");
-    overlay.tabIndex = -1;
-    const box = el("div", "dialog settings-dialog");
-    box.setAttribute("role", "dialog");
-    overlay.append(box);
-    this.overlay = overlay;
+  render() {
+    if (!this.element.hidden) this.element.replaceChildren(...this.sections());
+  }
 
-    const close = () => {
-      overlay.remove();
-      this.overlay = undefined;
-      // Let the key that closed the dialog come up before the terminal gets
-      // focus back, so its tail can't land in the shell.
-      let restored = false;
-      const restore = () => {
-        if (restored) return;
-        restored = true;
-        window.removeEventListener("keyup", restore, true);
-        previous?.focus();
-      };
-      window.addEventListener("keyup", restore, true);
-      window.setTimeout(restore, 300);
-    };
-    overlay.addEventListener("mousedown", (e) => {
-      if (e.target === overlay) close();
-    });
-    overlay.addEventListener("keydown", (e) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        close();
-      }
-    });
-    box.addEventListener("click", (e) => {
-      if ((e.target as HTMLElement).closest("[data-close]")) close();
-    });
-    document.body.append(overlay);
+  async show() {
     this.render();
-    overlay.focus();
-    void this.refreshKeys();
+    await this.load();
+    this.render();
+  }
+}
+
+/**
+ * The General, Appearance and AI pages of the Settings window. Changes apply at
+ * once and are saved.
+ */
+export class SettingsPages {
+  readonly general = new Page(
+    () => [
+      this.languageSection(),
+      this.notifySection(),
+      this.terminalSection(),
+      this.panelSection(),
+    ],
+    () => this.loadThreshold(),
+  );
+  readonly appearance = new Page(() => [this.themeSection(), this.textSection()]);
+  readonly ai = new Page(
+    () => [this.aiSection()],
+    () => this.refreshKeys(),
+  );
+  /** Whether each provider has a key in the Keychain (the key itself is never readable). */
+  private keyState: Partial<Record<Provider, boolean>> = {};
+  private threshold = 0;
+
+  constructor(private readonly deps: SettingsDeps) {}
+
+  private async loadThreshold() {
+    const config = await invoke<{ promotionThreshold: number }>("store_get", { kind: "config" });
+    this.threshold = config.promotionThreshold;
   }
 
   private async refreshKeys() {
     for (const provider of PROVIDERS) this.keyState[provider] = await keySaved(provider);
-    this.render();
   }
 
   private section(title: string, ...body: HTMLElement[]): HTMLElement {
     const wrap = el("section", "settings-section");
     wrap.append(el("h4", undefined, title), ...body);
     return wrap;
-  }
-
-  private render() {
-    const box = this.overlay?.querySelector<HTMLElement>(".settings-dialog");
-    if (!box) return;
-    const title = el("h3", undefined, t("settings.title"));
-    box.replaceChildren(
-      title,
-      this.languageSection(),
-      this.themeSection(),
-      this.textSection(),
-      this.notifySection(),
-      this.aiSection(),
-      this.footer(),
-    );
   }
 
   private languageSection(): HTMLElement {
@@ -145,8 +131,8 @@ export class SettingsPanel {
       );
       opt.addEventListener("click", async () => {
         await saveTheme(def.id);
-        this.applyTheme(def.id);
-        this.render();
+        this.deps.applyTheme(def.id);
+        this.appearance.render();
       });
       menu.append(opt);
     }
@@ -156,8 +142,8 @@ export class SettingsPanel {
   private async setText(next: Partial<{ fontLevel: number; lineLevel: number }>) {
     const settings = { fontLevel: text.fontLevel, lineLevel: text.lineLevel, ...next };
     await saveTextSettings(settings);
-    this.applyText(fontSizePx(settings.fontLevel), lineHeightFor(settings.lineLevel));
-    this.render();
+    this.deps.applyText(fontSizePx(settings.fontLevel), lineHeightFor(settings.lineLevel));
+    this.appearance.render();
   }
 
   private textSection(): HTMLElement {
@@ -209,7 +195,7 @@ export class SettingsPanel {
     done.checked = notify.agentDone;
     done.addEventListener("change", async () => {
       await saveNotifySettings(done.checked);
-      this.render();
+      this.general.render();
     });
     row.append(done, document.createTextNode(` ${t("settings.notifyAgentDone")}`));
     return this.section(
@@ -229,7 +215,8 @@ export class SettingsPanel {
       opt.type = "button";
       opt.addEventListener("click", async () => {
         await saveAiSettings({ provider: id });
-        this.render();
+        this.ai.render();
+        this.deps.aiChanged();
       });
       toggle.append(opt);
     }
@@ -243,7 +230,10 @@ export class SettingsPanel {
     model.autocomplete = "off";
     model.placeholder = DEFAULT_MODEL[provider];
     model.value = modelFor(provider);
-    model.addEventListener("change", () => void setModel(provider, model.value.trim()));
+    model.addEventListener("change", async () => {
+      await setModel(provider, model.value.trim());
+      this.deps.aiChanged();
+    });
     modelRow.append(model);
 
     const keyRow = el("div", "ai-field");
@@ -257,7 +247,8 @@ export class SettingsPanel {
       clear.addEventListener("click", async () => {
         await clearKey(provider).catch(() => {});
         this.keyState[provider] = false;
-        this.render();
+        this.ai.render();
+        this.deps.aiChanged();
       });
       keyRow.append(saved, clear);
     } else {
@@ -278,7 +269,8 @@ export class SettingsPanel {
           return;
         }
         this.keyState[provider] = true;
-        this.render();
+        this.ai.render();
+        this.deps.aiChanged();
       };
       save.addEventListener("click", () => void submit());
       input.addEventListener("keydown", (e) => {
@@ -296,7 +288,8 @@ export class SettingsPanel {
     include.checked = ai.includeScreen;
     include.addEventListener("change", async () => {
       await saveAiSettings({ includeScreen: include.checked });
-      this.render();
+      this.ai.render();
+      this.deps.aiChanged();
     });
     screenRow.append(include, document.createTextNode(` ${t("ai.settings.includeScreen")}`));
 
@@ -309,7 +302,8 @@ export class SettingsPanel {
       opt.disabled = !ai.includeScreen;
       opt.addEventListener("click", async () => {
         await saveAiSettings({ screenLines: n });
-        this.render();
+        this.ai.render();
+        this.deps.aiChanged();
       });
       lines.append(opt);
     }
@@ -326,12 +320,43 @@ export class SettingsPanel {
     );
   }
 
-  private footer(): HTMLElement {
-    const actions = el("div", "dialog-actions");
-    const done = el("button", "btn", t("settings.close"));
-    done.type = "button";
-    done.dataset.close = "1";
-    actions.append(done);
-    return actions;
+  private terminalSection(): HTMLElement {
+    const row = el("label", "check ai-check");
+    const copy = el("input");
+    copy.type = "checkbox";
+    copy.checked = this.deps.copyOnSelect();
+    copy.addEventListener("change", () => this.deps.setCopyOnSelect(copy.checked));
+    row.append(copy, document.createTextNode(` ${t("keybindings.toggles.copyOnSelect")}`));
+    return this.section(t("settings.terminalHead"), row);
+  }
+
+  private panelSection(): HTMLElement {
+    const set = async (value: number) => {
+      this.threshold = Math.min(MAX_THRESHOLD, Math.max(1, value));
+      await patchConfig({ promotionThreshold: this.threshold });
+      this.deps.thresholdChanged();
+      this.general.render();
+    };
+    const less = el("button", "text-step", "－");
+    less.title = t("frequentPanel.thresholdLess");
+    less.disabled = this.threshold <= 1;
+    less.addEventListener("click", () => void set(this.threshold - 1));
+    const more = el("button", "text-step", "＋");
+    more.title = t("frequentPanel.thresholdMore");
+    more.disabled = this.threshold >= MAX_THRESHOLD;
+    more.addEventListener("click", () => void set(this.threshold + 1));
+    less.type = more.type = "button";
+    const row = el("div", "text-row");
+    const stepper = el("div", "text-stepper");
+    stepper.append(less, more);
+    row.append(
+      el(
+        "span",
+        "text-row-label",
+        t("frequentPanel.autoThreshold", { threshold: String(this.threshold) }),
+      ),
+      stepper,
+    );
+    return this.section(t("settings.panelHead"), row);
   }
 }

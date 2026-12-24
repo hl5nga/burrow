@@ -421,13 +421,6 @@
   margin-top: 10px;
 }
 
-/* Settings dialog (Burrow → Settings…) */
-.settings-dialog {
-  width: min(520px, calc(100vw - 48px));
-  max-height: calc(100vh - 80px);
-  overflow-y: auto;
-}
-
 .settings-section {
   padding: 14px 0 12px;
   border-top: 1px solid var(--border);
@@ -449,7 +442,7 @@
   gap: 6px;
 }
 
-.settings-dialog .dialog-actions {
-  justify-content: flex-end;
-  margin-top: 6px;
+.settings-section:first-child {
+  padding-top: 0;
+  border-top: 0;
 }

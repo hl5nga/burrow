@@ -1,13 +1,7 @@
 import { getVersion } from "@tauri-apps/api/app";
 import appIcon from "../assets/icon.png";
 import { t } from "../i18n";
-
-function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, text?: string) {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  if (text !== undefined) node.textContent = text;
-  return node;
-}
+import { el } from "./dom";
 
 let overlay: HTMLElement | undefined;
 

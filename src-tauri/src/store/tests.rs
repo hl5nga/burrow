@@ -432,3 +432,41 @@ fn patching_config_changes_only_the_named_settings() {
         .is_err());
     assert_eq!(store.load::<ConfigFile>().theme, "paper");
 }
+
+#[test]
+fn shell_commands_move_to_the_saved_list_once() {
+    let root = TempRoot::new();
+    let store = Store::open(root.0.clone()).unwrap();
+    let ssh = sample_command(1);
+    let shell = Command {
+        id: "sh".into(),
+        name: "배포".into(),
+        command: " npm run deploy ".into(),
+        kind: CommandType::Shell,
+        ..Default::default()
+    };
+    // An entry with nothing to run stays where it is rather than vanishing.
+    let blank = Command {
+        id: "blank".into(),
+        kind: CommandType::Shell,
+        ..Default::default()
+    };
+    store
+        .save(&CommandsFile {
+            version: CURRENT_VERSION,
+            commands: vec![ssh.clone(), shell, blank.clone()],
+        })
+        .unwrap();
+
+    store.merge_shell_commands().unwrap();
+    store.merge_shell_commands().unwrap();
+
+    assert_eq!(store.load::<CommandsFile>().commands, vec![ssh, blank]);
+    let saved = store.load::<SavedCommandsFile>().commands;
+    assert_eq!(saved.len(), 1);
+    assert_eq!(saved[0].command, "npm run deploy");
+    assert_eq!(saved[0].name, "배포");
+    assert_eq!(saved[0].host, None);
+    let backup = fs::read_to_string(root.0.join("commands.json.pre-merge")).unwrap();
+    assert!(backup.contains("npm run deploy"));
+}

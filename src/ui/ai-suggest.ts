@@ -15,13 +15,7 @@ import { ai, keySaved, modelFor, PROVIDER_LABEL, saveAiSettings } from "./ai-set
 import { chooseDialog } from "./dialog";
 import { guardPaste } from "./paste-guard";
 import { showToast } from "./toast";
-
-function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, text?: string) {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  if (text !== undefined) node.textContent = text;
-  return node;
-}
+import { el } from "./dom";
 
 interface Deps {
   getSession(): TerminalSession | undefined;
@@ -54,6 +48,8 @@ export class AiSuggest {
   /** Bumped per request so a slow answer to an older one is dropped. */
   private serial = 0;
   private lastReply?: Reply;
+  /** Whether the chosen provider has a key; without one the box stays away. */
+  available = false;
 
   constructor(private readonly deps: Deps) {
     this.input.type = "text";
@@ -86,23 +82,30 @@ export class AiSuggest {
     });
     this.askButton.addEventListener("click", () => void this.ask(this.input.value));
     this.explainButton.addEventListener("click", () => void this.ask(EXPLAIN_REQUEST, true));
-    this.gearButton.addEventListener("click", () => this.deps.openSettings());
+    this.gearButton.addEventListener("click", () => this.openSettings());
+    this.element.classList.add("no-key");
 
     onLocaleChange(() => this.retranslate());
     this.retranslate();
   }
 
   focus() {
-    this.refresh();
+    void this.refresh();
     this.input.focus();
     this.input.select();
   }
 
-  /** Call when the settings may have changed (provider shown under the box). */
-  refresh() {
+  openSettings() {
+    this.deps.openSettings();
+  }
+
+  /** Call when the settings may have changed (provider, model or its key). */
+  async refresh() {
     this.provider.textContent = `${PROVIDER_LABEL[ai.provider]}${
       modelFor(ai.provider) ? ` · ${modelFor(ai.provider)}` : ""
     }`;
+    this.available = await keySaved(ai.provider);
+    this.element.classList.toggle("no-key", !this.available);
   }
 
   private retranslate() {
@@ -112,7 +115,7 @@ export class AiSuggest {
     this.explainButton.textContent = t("ai.explain");
     this.explainButton.title = t("ai.explainHint");
     this.sentSummary.textContent = t("ai.sentSummary");
-    this.refresh();
+    void this.refresh();
     if (this.lastReply) this.render(this.lastReply);
   }
 
@@ -162,7 +165,7 @@ export class AiSuggest {
   private async ask(raw: string, explain = false) {
     const request = raw.trim();
     if (!request || this.busy) return;
-    this.refresh();
+    void this.refresh();
     if (!(await keySaved(ai.provider))) {
       this.setStatus(t("ai.noKey", { provider: PROVIDER_LABEL[ai.provider] }), "error");
       this.deps.openSettings();

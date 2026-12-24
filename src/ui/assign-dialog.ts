@@ -9,22 +9,12 @@ import {
   type Task,
   type TaskProject,
 } from "./task-logic";
+import { el } from "./dom";
 
 export interface AssignChoice {
   target: AssignTarget;
   text: string;
   submitted: boolean;
-}
-
-function el<K extends keyof HTMLElementTagNameMap>(
-  tag: K,
-  className?: string,
-  text?: string,
-): HTMLElementTagNameMap[K] {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  if (text !== undefined) node.textContent = text;
-  return node;
 }
 
 function formatAgo(ms: number): string {

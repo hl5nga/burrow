@@ -26,17 +26,7 @@ import {
   type TasksFile,
 } from "./task-logic";
 import { showToast } from "./toast";
-
-function el<K extends keyof HTMLElementTagNameMap>(
-  tag: K,
-  className?: string,
-  text?: string,
-): HTMLElementTagNameMap[K] {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  if (text !== undefined) node.textContent = text;
-  return node;
-}
+import { el } from "./dom";
 
 const TRACK_MS = 8000;
 const FILTER_KEY = "burrow.taskFilter";

@@ -4,6 +4,7 @@ import { checkReachable } from "./reachability";
 import { t, onLocaleChange } from "../i18n";
 import { LanguageChip } from "./language-chip";
 import { patchConfig } from "./config";
+import { el } from "./dom";
 
 export type LauncherEntry = { kind: "local" } | { kind: "ssh"; profile: StoredCommand };
 
@@ -60,13 +61,6 @@ export async function resolveAutoOpen(): Promise<LauncherEntry | undefined> {
   if (id === LOCAL_ID) return { kind: "local" };
   const profile = (await loadProfiles()).find((p) => p.id === id);
   return profile ? { kind: "ssh", profile } : undefined;
-}
-
-function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, text?: string) {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  if (text !== undefined) node.textContent = text;
-  return node;
 }
 
 const NET_POLL_MS = 5000;

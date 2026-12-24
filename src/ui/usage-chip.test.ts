@@ -12,7 +12,7 @@ test("a host that refuses is asked again only after a pause", async (t) => {
     throw "Permission denied";
   };
   new UsageMonitor(new Element(), () => [
-    { profileId: "p", label: "h", active: true, reachable: true, setLevel() {} },
+    { profileId: "p", label: "h", active: true, reachable: true },
   ]);
   const seconds = async (n: number) => {
     for (let i = 0; i < n; i++) {

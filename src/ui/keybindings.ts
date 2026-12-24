@@ -2,6 +2,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { displayCombo, eventToCombo, normalizeCombo } from "../terminal/keys";
 import { showToast } from "./toast";
 import { t, onLocaleChange } from "../i18n";
+import type { SettingsPage } from "./settings-window";
+import { el } from "./dom";
 
 export interface Binding {
   action: string;
@@ -24,47 +26,33 @@ interface Context {
   inTerminal(e: KeyboardEvent): boolean;
 }
 
-function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, text?: string) {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  if (text !== undefined) node.textContent = text;
-  return node;
-}
-
 /**
  * All app shortcuts: a registry of actions, the bindings from keybindings.json,
  * and one capture-phase keydown listener that runs before xterm sees the key.
- * Changes apply at once; nothing needs a restart.
+ * Changes apply at once; nothing needs a restart. Its `element` is the
+ * Settings → Shortcuts page.
  */
-export class Keybindings {
+export class Keybindings implements SettingsPage {
   private readonly actions = new Map<string, Action>();
   private bindings: Binding[] = [];
   private defaults: Binding[] = [];
   /** Canonical combo → binding, rebuilt whenever bindings change. */
   private byCombo = new Map<string, Binding>();
-  private readonly overlay = el("div", "manager-overlay");
+  readonly element = el("div", "keys-panel");
   private readonly list = el("div", "keys-list");
   private readonly titleText = el("h3");
   private readonly resetButton = el("button", "btn ghost");
   private readonly altScreenNote = el("div", "field-hint");
   private recording?: { action: string; combo?: string; conflict?: Binding };
-  private onClose: () => void = () => {};
 
   constructor(private readonly context: Context) {
     window.addEventListener("keydown", (e) => this.onKey(e), true);
-    const box = el("div", "manager keys-panel");
     const head = el("div", "mgmt-list-head");
     head.append(this.titleText);
     this.resetButton.type = "button";
     this.resetButton.addEventListener("click", () => void this.resetAll());
     head.append(this.resetButton);
-    box.append(head, this.altScreenNote, this.list, this.extras());
-    this.overlay.append(box);
-    this.overlay.hidden = true;
-    document.body.append(this.overlay);
-    this.overlay.addEventListener("mousedown", (e) => {
-      if (e.target === this.overlay) this.close();
-    });
+    this.element.append(head, this.altScreenNote, this.list);
 
     // Lives for the app's lifetime (a top-level singleton, see main.ts), so
     // this subscription is never unsubscribed — same as command-manager.ts.
@@ -77,7 +65,6 @@ export class Keybindings {
     this.resetButton.textContent = t("keybindings.panel.resetAll");
     this.altScreenNote.textContent = t("keybindings.panel.altScreenNote");
     this.render();
-    this.renderExtras();
   }
 
   register(action: Action) {
@@ -119,11 +106,6 @@ export class Keybindings {
 
   private onKey(e: KeyboardEvent) {
     if (this.recording) return this.record(e);
-    if (this.isOpen && e.key === "Escape") {
-      e.preventDefault();
-      e.stopPropagation();
-      return this.close();
-    }
     // Mid-composition only modified keys count: ⌘ shortcuts work while typing Korean.
     if (e.isComposing && !e.metaKey && !e.ctrlKey && !e.altKey) return;
     // Plain typing never reaches the lookup.
@@ -145,23 +127,14 @@ export class Keybindings {
     return b?.keys ? displayCombo(b.keys) : "";
   }
 
-  // ---------- settings panel ----------
+  // ---------- settings page ----------
 
-  get isOpen() {
-    return !this.overlay.hidden;
-  }
-
-  open(onClose?: () => void) {
-    this.onClose = onClose ?? (() => {});
-    this.overlay.hidden = false;
+  show() {
     this.render();
-    this.renderExtras();
   }
 
-  close() {
+  hide() {
     this.recording = undefined;
-    this.overlay.hidden = true;
-    this.onClose();
   }
 
   private record(e: KeyboardEvent) {
@@ -267,34 +240,5 @@ export class Keybindings {
       return row;
     });
     this.list.replaceChildren(...rows);
-  }
-
-  // ---------- other preferences living here ----------
-
-  private extraToggles: { label: string; get(): boolean; set(v: boolean): void }[] = [];
-  private readonly extrasBox = el("div", "keys-extras");
-
-  addToggle(label: string, get: () => boolean, set: (v: boolean) => void) {
-    this.extraToggles.push({ label, get, set });
-    this.renderExtras();
-  }
-
-  private extras() {
-    return this.extrasBox;
-  }
-
-  private renderExtras() {
-    this.extrasBox.replaceChildren(
-      el("div", "gc-title", t("keybindings.panel.other")),
-      ...this.extraToggles.map((toggle) => {
-        const label = el("label", "check");
-        const box = el("input");
-        box.type = "checkbox";
-        box.checked = toggle.get();
-        box.addEventListener("change", () => toggle.set(box.checked));
-        label.append(box, document.createTextNode(` ${toggle.label}`));
-        return label;
-      }),
-    );
   }
 }

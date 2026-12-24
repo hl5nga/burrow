@@ -2,18 +2,24 @@ import { invoke } from "@tauri-apps/api/core";
 import type { TerminalSession } from "../terminal/session";
 import { fuzzyScore } from "./fuzzy";
 import { t, onLocaleChange } from "../i18n";
+import { openOnly, registerOverlay, type Overlay } from "./overlays";
 
 import type { StoredCommand } from "./command-validation";
+import { el } from "./dom";
 
 interface Ranked {
   command: string;
   count: number;
 }
 
+interface Saved {
+  command: string;
+  name?: string;
+  description?: string;
+}
+
 interface Entry {
-  /** Set for registered commands, which ⌘E opens in the manager. */
-  commandId?: string;
-  /** Set for SSH profiles: Enter connects instead of typing a command. */
+  /** Set for SSH profiles: Enter connects instead of typing a command; ⌘E edits it. */
   profile?: StoredCommand;
   section: string;
   title: string;
@@ -23,6 +29,8 @@ interface Entry {
   /** The title is a raw command line (monospace) rather than a human-given name. */
   titleIsCommand: boolean;
   count?: number;
+  /** A frequent command, which ⌘E adds to the saved list. */
+  unsaved?: boolean;
   disabledReason?: string;
   /** Extra text the query can match (e.g. a registered command's description). */
   searchable: string[];
@@ -34,18 +42,7 @@ function basename(path: string): string {
   return path.split("/").filter(Boolean).pop() ?? "/";
 }
 
-function el<K extends keyof HTMLElementTagNameMap>(
-  tag: K,
-  className?: string,
-  text?: string,
-): HTMLElementTagNameMap[K] {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  if (text !== undefined) node.textContent = text;
-  return node;
-}
-
-export class CommandPalette {
+export class CommandPalette implements Overlay {
   private readonly overlay = el("div", "palette-overlay");
   private readonly input = el("input");
   private readonly results = el("div", "palette-results");
@@ -59,9 +56,12 @@ export class CommandPalette {
 
   constructor(
     private readonly getSession: () => TerminalSession | undefined,
-    private readonly editCommand: (id: string) => void,
+    private readonly editProfile: (id: string) => void,
     private readonly connect: (profile: StoredCommand) => void,
+    private readonly saveCommand: (command: string) => Promise<boolean>,
+    private readonly savedToast: () => void,
   ) {
+    registerOverlay(this);
     const box = el("div", "palette");
     const search = el("div", "palette-search");
     this.input.spellcheck = false;
@@ -122,6 +122,7 @@ export class CommandPalette {
   async open() {
     const session = this.getSession();
     if (!session) return;
+    openOnly(this);
     this.overlay.hidden = false;
     this.input.value = "";
     this.selected = 0;
@@ -131,14 +132,19 @@ export class CommandPalette {
   }
 
   close() {
-    this.overlay.hidden = true;
+    this.dismiss();
     this.getSession()?.focus();
+  }
+
+  dismiss() {
+    this.overlay.hidden = true;
   }
 
   private async loadEntries(session: TerminalSession): Promise<Entry[]> {
     const { host, cwd } = session.context();
-    const [commandsFile, config, here, onHost] = await Promise.all([
+    const [commandsFile, saved, config, here, onHost] = await Promise.all([
       invoke<{ commands: StoredCommand[] }>("store_get", { kind: "commands" }),
+      invoke<Saved[]>("saved_list", { host }),
       invoke<{ promotionThreshold: number }>("store_get", { kind: "config" }),
       invoke<Ranked[]>("stats_top", { host, cwd, scope: "dir", limit: FREQUENT_LIMIT }),
       invoke<Ranked[]>("stats_top", { host, cwd, scope: "host", limit: FREQUENT_LIMIT * 2 }),
@@ -148,18 +154,27 @@ export class CommandPalette {
       threshold: String(config.promotionThreshold),
     });
 
-    const registered: Entry[] = commandsFile.commands.map((c) => ({
-      commandId: c.id,
-      section: t("palette.userCommandsSection"),
+    const profiles: Entry[] = commandsFile.commands
+      .filter((c) => c.type === "ssh-profile")
+      .map((c) => ({
+        section: t("palette.connectionsSection"),
+        title: c.name || (c.sshHost ?? ""),
+        subtitle: c.sshHost ?? "",
+        run: c.command,
+        icon: "SSH",
+        titleIsCommand: false,
+        profile: c,
+        searchable: [c.name, c.description, c.sshHost ?? ""],
+      }));
+    const pinned: Entry[] = saved.map((c) => ({
+      section: t("palette.savedSection"),
       title: c.name || c.command,
-      subtitle: c.type === "ssh-profile" ? (c.sshHost ?? "") : c.command,
+      subtitle: c.name ? c.command : "",
       run: c.command,
-      icon: c.type === "ssh-profile" ? "SSH" : "SH",
+      icon: "SH",
       titleIsCommand: !c.name,
-      profile: c.type === "ssh-profile" ? c : undefined,
-      searchable: [c.name, c.command, c.description, c.sshHost ?? ""],
+      searchable: [c.name ?? "", c.command, c.description ?? ""],
     }));
-
     const frequent = (r: Ranked, section: string): Entry => ({
       section,
       title: r.command,
@@ -168,17 +183,21 @@ export class CommandPalette {
       icon: "SH",
       titleIsCommand: true,
       count: r.count,
+      unsaved: true,
       searchable: [r.command],
     });
     const hereSection = t("palette.hereSection", { folder: basename(cwd) });
     const hostSection =
       host === "local" ? t("palette.hostLocalSection") : t("palette.hostRemoteSection", { host });
+    // A saved command is listed once, in its own section.
+    const kept = new Set(saved.map((c) => c.command));
     const inHere = new Set(here.map((r) => r.command));
     return [
-      ...registered,
-      ...here.map((r) => frequent(r, hereSection)),
+      ...profiles,
+      ...pinned,
+      ...here.filter((r) => !kept.has(r.command)).map((r) => frequent(r, hereSection)),
       ...onHost
-        .filter((r) => !inHere.has(r.command))
+        .filter((r) => !inHere.has(r.command) && !kept.has(r.command))
         .slice(0, FREQUENT_LIMIT)
         .map((r) => frequent(r, hostSection)),
     ];
@@ -289,12 +308,17 @@ export class CommandPalette {
     this.results.querySelector(".palette-item.hi")?.scrollIntoView({ block: "nearest" });
   }
 
-  /** ⌘E: edit a registered command, or register a frequent one. */
+  /** ⌘E: edit a connection, or keep a frequent command in the saved list. */
   private editSelected() {
     const entry = this.visible[this.selected];
     if (!entry) return;
-    this.overlay.hidden = true;
-    this.editCommand(entry.commandId ?? `new:${entry.run}`);
+    if (entry.profile) {
+      this.dismiss();
+      this.editProfile(entry.profile.id);
+    } else if (entry.unsaved) {
+      this.close();
+      void this.saveCommand(entry.run).then((ok) => ok && this.savedToast());
+    }
   }
 
   private runSelected() {

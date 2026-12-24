@@ -123,11 +123,6 @@
   border-radius: 6px;
 }
 
-.draft-select.slot {
-  flex: 0 0 auto;
-  min-width: 64px;
-}
-
 .draft-text {
   box-sizing: border-box;
   display: block;

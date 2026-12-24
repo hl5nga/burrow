@@ -5,6 +5,7 @@ import { t, onLocaleChange } from "../i18n";
 import { showToast } from "./toast";
 import type { TaskPanel } from "./task-panel";
 import { patchConfig } from "./config";
+import { el } from "./dom";
 
 type Scope = "dir" | "host" | "all";
 type View = "commands" | "tasks";
@@ -27,6 +28,8 @@ interface Saved {
   command: string;
   /** null = shown on every host. */
   host: string | null;
+  /** Only on commands that came over from the old command manager. */
+  name?: string;
 }
 
 /** One entry of the list, whichever section it came from. */
@@ -55,18 +58,6 @@ const clampWidth = (w: number) => Math.min(maxWidth(), Math.max(MIN_WIDTH, Math.
 const LIMIT = 9;
 /** Recent commands shown under the frequent ones, so the list is never bare. */
 const RECENT_LIMIT = 6;
-const MAX_THRESHOLD = 20;
-
-function el<K extends keyof HTMLElementTagNameMap>(
-  tag: K,
-  className?: string,
-  text?: string,
-): HTMLElementTagNameMap[K] {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  if (text !== undefined) node.textContent = text;
-  return node;
-}
 
 function basename(path: string): string {
   return path.split("/").filter(Boolean).pop() ?? "/";
@@ -81,8 +72,9 @@ export class FrequentPanel {
   private readonly rail = el("button", "freq-rail");
   private readonly list = el("div", "freq-list");
   private readonly foot = el("div", "freq-panel-foot");
-  private readonly tabs = new Map<Scope, HTMLButtonElement>();
-  private readonly hint = el("div", "scope-hint");
+  private readonly scopeSelect = el("select", "freq-scope");
+  private readonly hint = el("span", "scope-hint");
+  private readonly count = el("span");
   // "This host" by default: a per-folder count rarely reaches the threshold, and
   // in ssh/tmux the folder is often unknown or keeps changing.
   private scope: Scope = "host";
@@ -120,16 +112,19 @@ export class FrequentPanel {
     private readonly getSession: () => TerminalSession | undefined,
   ) {
     const head = el("div", "freq-panel-head");
-    const tabRow = el("div", "scope-tabs");
     for (const scope of ["dir", "host", "all"] as Scope[]) {
-      const tab = el("button", "st");
-      tab.addEventListener("click", () => this.setScope(scope));
-      this.tabs.set(scope, tab);
-      tabRow.append(tab);
+      const option = el("option");
+      option.value = scope;
+      this.scopeSelect.append(option);
     }
-    head.append(tabRow, this.hint);
+    this.scopeSelect.addEventListener("change", () =>
+      this.setScope(this.scopeSelect.value as Scope),
+    );
+    // Arrows and digits belong to the list while it has focus, not to the menu.
+    this.scopeSelect.addEventListener("keydown", (e) => e.stopPropagation());
+    head.append(this.scopeSelect, this.buildAddBar());
     this.head = head;
-    this.buildAddBar();
+    this.foot.append(this.hint, this.count);
     this.element.append(head, this.addBar, this.list, this.foot);
     this.element.tabIndex = -1;
     this.element.addEventListener("keydown", (e) => this.onKey(e));
@@ -175,11 +170,13 @@ export class FrequentPanel {
   attachAi(ai: AiSuggest) {
     this.ai = ai;
     ai.element.hidden = this.view !== "commands";
-    this.addBar.before(ai.element);
+    this.addBar.after(ai.element);
   }
 
   /** Opens the panel on the commands view and focuses the AI box. */
   focusAi() {
+    // Without a key there is no box to focus; its settings are the next step.
+    if (this.ai && !this.ai.available) return this.ai.openSettings();
     if (!this.open && !this.peeking) this.peek(true, false);
     this.setView("commands", false);
     this.ai?.focus();
@@ -247,15 +244,21 @@ export class FrequentPanel {
       ? `${t("frequentPanel.railTitle")} (${this.hotkey})`
       : t("frequentPanel.railTitle");
     this.updatePin();
-    this.tabs.get("dir")!.textContent = t("frequentPanel.scopeDir");
-    this.tabs.get("all")!.textContent = t("frequentPanel.scopeAll");
-    this.tabs.get("host")!.textContent =
+    this.renderScopes();
+    if (this.lastHost !== undefined) this.render(this.lastCwd, this.lastThreshold);
+  }
+
+  private renderScopes() {
+    const [dir, host, all] = this.scopeSelect.options;
+    dir.textContent = t("frequentPanel.scopeDir");
+    host.textContent =
       this.lastHost === undefined
         ? t("frequentPanel.scopeHost")
         : this.lastHost === "local"
           ? t("frequentPanel.scopeHostLocal")
           : t("frequentPanel.scopeHostRemote");
-    if (this.lastHost !== undefined) this.render(this.lastCwd, this.lastThreshold);
+    all.textContent = t("frequentPanel.scopeAll");
+    this.scopeSelect.value = this.scope;
   }
 
   /**
@@ -360,8 +363,7 @@ export class FrequentPanel {
     this.lastHost = host;
     this.lastCwd = cwd;
     this.lastThreshold = config.promotionThreshold;
-    this.tabs.get("host")!.textContent =
-      host === "local" ? t("frequentPanel.scopeHostLocal") : t("frequentPanel.scopeHostRemote");
+    this.renderScopes();
     this.render(cwd, config.promotionThreshold);
   }
 
@@ -400,21 +402,7 @@ export class FrequentPanel {
       this.list.append(this.renderRow(row, index));
     });
 
-    const less = el("button", "thr-btn", "−");
-    less.title = t("frequentPanel.thresholdLess");
-    less.disabled = threshold <= 1;
-    less.addEventListener("click", () => void this.setThreshold(threshold - 1));
-    const more = el("button", "thr-btn", "+");
-    more.title = t("frequentPanel.thresholdMore");
-    more.disabled = threshold >= MAX_THRESHOLD;
-    more.addEventListener("click", () => void this.setThreshold(threshold + 1));
-    const label = el("span", "thr-label");
-    label.append(
-      less,
-      el("span", undefined, t("frequentPanel.autoThreshold", { threshold: String(threshold) })),
-      more,
-    );
-    this.foot.replaceChildren(label, el("span", undefined, `${this.items.length}/${LIMIT}`));
+    this.count.textContent = `${this.items.length}/${LIMIT}`;
   }
 
   private renderRow(row: Row, index: number): HTMLElement {
@@ -429,8 +417,11 @@ export class FrequentPanel {
     main.append(el("div", "fi-cmd", row.command));
     if (row.kind === "freq" && this.fresh.has(row.command))
       main.append(el("div", "fi-meta fresh", t("frequentPanel.freshlyPromoted")));
-    if (row.kind === "saved" && row.saved?.host === null)
-      main.append(el("div", "fi-meta", t("frequentPanel.savedEverywhere")));
+    if (row.kind === "saved") {
+      const everywhere = row.saved?.host === null ? t("frequentPanel.savedEverywhere") : "";
+      const meta = [row.saved?.name, everywhere].filter(Boolean).join(" · ");
+      if (meta) main.append(el("div", "fi-meta", meta));
+    }
     node.append(
       // Only the first nine can be run by key.
       el("span", index < 9 ? "fi-key" : "fi-key none", index < 9 ? String(index + 1) : ""),
@@ -461,7 +452,8 @@ export class FrequentPanel {
     return node;
   }
 
-  private buildAddBar() {
+  /** Returns the toolbar button; the form it opens sits under the toolbar. */
+  private buildAddBar(): HTMLElement {
     const open = el("button", "freq-add-open", "");
     open.type = "button";
     const form = el("div", "freq-add-form");
@@ -483,11 +475,12 @@ export class FrequentPanel {
     const row = el("div", "freq-add-row");
     row.append(allLabel, cancel, ok);
     form.append(input, row);
-    this.addBar.append(open, form);
+    this.addBar.append(form);
+    this.addBar.classList.add("closed");
 
     const show = (visible: boolean) => {
       form.hidden = !visible;
-      open.hidden = visible;
+      this.addBar.classList.toggle("closed", !visible);
       if (visible) input.focus();
       else this.element.focus();
     };
@@ -498,7 +491,7 @@ export class FrequentPanel {
       all.checked = false;
       show(false);
     };
-    open.addEventListener("click", () => show(true));
+    open.addEventListener("click", () => show(!!form.hidden));
     ok.addEventListener("click", () => void submit());
     cancel.addEventListener("click", () => show(false));
     input.addEventListener("keydown", (e) => {
@@ -520,6 +513,7 @@ export class FrequentPanel {
       cancel.textContent = t("frequentPanel.addCancel");
     };
     this.retranslateAdd();
+    return open;
   }
 
   private retranslateAdd: () => void = () => {};
@@ -546,12 +540,6 @@ export class FrequentPanel {
     await this.refresh();
   }
 
-  private async setThreshold(value: number) {
-    const next = Math.min(MAX_THRESHOLD, Math.max(1, value));
-    await patchConfig({ promotionThreshold: next });
-    await this.refresh();
-  }
-
   private setScope(scope: Scope) {
     this.scope = scope;
     this.updateTabs();
@@ -559,7 +547,7 @@ export class FrequentPanel {
   }
 
   private updateTabs() {
-    for (const [scope, tab] of this.tabs) tab.classList.toggle("active", scope === this.scope);
+    this.scopeSelect.value = this.scope;
   }
 
   private setOpen(open: boolean, focus: boolean) {

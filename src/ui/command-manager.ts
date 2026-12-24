@@ -5,7 +5,6 @@ import {
   suggestVpnDisconnect,
   vpnStartCommand,
   validateCommand,
-  type CommandType,
   type FieldErrors,
   type StoredCommand,
   type Transport,
@@ -13,6 +12,8 @@ import {
 import { showToast } from "./toast";
 import { checkReachable } from "./reachability";
 import { t, onLocaleChange } from "../i18n";
+import type { SettingsPage, SettingsWindow } from "./settings-window";
+import { el } from "./dom";
 
 /** One entry of `vpn_status`. */
 interface VpnService {
@@ -26,17 +27,6 @@ interface CommandsFile {
   commands: StoredCommand[];
 }
 
-function el<K extends keyof HTMLElementTagNameMap>(
-  tag: K,
-  className?: string,
-  text?: string,
-): HTMLElementTagNameMap[K] {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  if (text !== undefined) node.textContent = text;
-  return node;
-}
-
 function initials(c: StoredCommand): string {
   const source = (c.name || c.sshHost || "?").replace(/^[^@]*@/, "");
   const words = source.split(/[\s.\-_]+/).filter(Boolean);
@@ -47,7 +37,6 @@ function initials(c: StoredCommand): string {
 interface FieldSpec {
   key: keyof StoredCommand;
   label: string;
-  for: CommandType | "both";
   multiline?: boolean;
   placeholder?: string;
   hint?: string;
@@ -61,55 +50,41 @@ function buildFields(): FieldSpec[] {
     {
       key: "name",
       label: t("commandManager.fields.name.label"),
-      for: "both",
       placeholder: t("commandManager.fields.name.placeholder"),
-    },
-    {
-      key: "command",
-      label: t("commandManager.fields.command.label"),
-      for: "shell",
-      placeholder: t("commandManager.fields.command.placeholder"),
-      mono: true,
     },
     {
       key: "sshHost",
       label: t("commandManager.fields.sshHost.label"),
-      for: "ssh-profile",
       placeholder: t("commandManager.fields.sshHost.placeholder"),
       mono: true,
     },
     {
       key: "sshUser",
       label: t("commandManager.fields.sshUser.label"),
-      for: "ssh-profile",
       placeholder: t("commandManager.fields.sshUser.placeholder"),
       mono: true,
     },
     {
       key: "sshPort",
       label: t("commandManager.fields.sshPort.label"),
-      for: "ssh-profile",
       placeholder: t("commandManager.fields.sshPort.placeholder"),
       mono: true,
     },
     {
       key: "tmuxSession",
       label: t("commandManager.fields.tmuxSession.label"),
-      for: "ssh-profile",
       placeholder: t("commandManager.fields.tmuxSession.placeholder"),
       mono: true,
     },
     {
       key: "vpnPreConnect",
       label: t("commandManager.fields.vpnPreConnect.label"),
-      for: "ssh-profile",
       placeholder: t("commandManager.fields.vpnPreConnect.placeholder"),
       mono: true,
     },
     {
       key: "vpnPostDisconnect",
       label: t("commandManager.fields.vpnPostDisconnect.label"),
-      for: "ssh-profile",
       placeholder: t("commandManager.fields.vpnPostDisconnect.placeholder"),
       hint: t("commandManager.fields.vpnPostDisconnect.hint"),
       mono: true,
@@ -117,78 +92,51 @@ function buildFields(): FieldSpec[] {
     {
       key: "description",
       label: t("commandManager.fields.description.label"),
-      for: "both",
       multiline: true,
     },
   ];
 }
 
-/** Registering, editing and deleting commands and SSH profiles (⌘,). */
-export class CommandManager {
+/** Settings → Connections: registering, editing and deleting SSH profiles.
+ * (Plain shell commands are the panel's saved commands.) */
+export class CommandManager implements SettingsPage {
   /**
-   * Overrides `connect` for the current `open()` session only (cleared on the
-   * next `open()`). Lets a caller — the startup connection list's "새 연결"
-   * flow — observe that a connection was actually started, without every
-   * other caller of `connect` needing to know about that.
+   * Replaces `connect` until the next `open()`. Lets a caller — the startup
+   * connection list's "새 연결" flow — see that a connection was actually
+   * started, without every other caller needing to know about that.
    */
-  connectOverride?: (profile: StoredCommand) => void;
+  private connectOverride?: (profile: StoredCommand) => void;
+  /** What `open()` asked to edit, applied once the list is loaded. */
+  private pending?: string | Partial<StoredCommand>;
+  /** A form is up: coming back from another page keeps it, typing and all. */
+  private editing = false;
+  private advancedOpen = false;
 
-  private readonly overlay = el("div", "manager-overlay");
+  readonly element = el("div", "manager");
   private readonly list = el("div", "mgmt-rows");
   private readonly count = el("span", "mgmt-count");
   private readonly form = el("form", "mgmt-form");
   private readonly listTitleText = el("span");
   private readonly addButton = el("button", "btn");
-  private readonly guardButton = el("button", "btn ghost");
-  private readonly keysButton = el("button", "btn ghost");
   private commands: StoredCommand[] = [];
-  private draft: StoredCommand = emptyCommand();
+  private draft: StoredCommand = emptyCommand("ssh-profile");
   private vpns: VpnService[] = [];
   private errors: FieldErrors = {};
   private deleteArmed = false;
-  private onClose: () => void = () => {};
 
   constructor(
     private readonly connect: (profile: StoredCommand) => void,
-    private readonly openGuardrails: () => void,
-    private readonly openKeybindings: () => void,
+    private readonly window: SettingsWindow,
   ) {
-    const box = el("div", "manager");
     const listPane = el("div", "mgmt-list");
     const head = el("div", "mgmt-list-head");
     const title = el("h3");
     title.append(this.listTitleText, this.count);
     this.addButton.type = "button";
-    this.addButton.addEventListener("click", () => this.edit(emptyCommand()));
-    this.guardButton.type = "button";
-    this.guardButton.addEventListener("click", () => {
-      this.overlay.hidden = true;
-      this.openGuardrails();
-    });
-    this.keysButton.type = "button";
-    this.keysButton.addEventListener("click", () => {
-      this.overlay.hidden = true;
-      this.openKeybindings();
-    });
-    const actions = el("div", "mgmt-head-actions");
-    actions.append(this.keysButton, this.guardButton, this.addButton);
-    head.append(title, actions);
+    this.addButton.addEventListener("click", () => this.edit(emptyCommand("ssh-profile")));
+    head.append(title, this.addButton);
     listPane.append(head, this.list);
-
-    box.append(listPane, this.form);
-    this.overlay.append(box);
-    this.overlay.hidden = true;
-    document.body.append(this.overlay);
-
-    this.overlay.addEventListener("mousedown", (e) => {
-      if (e.target === this.overlay) this.close();
-    });
-    this.overlay.addEventListener("keydown", (e) => {
-      if (e.key === "Escape" && !e.isComposing) {
-        e.preventDefault();
-        this.close();
-      }
-    });
+    this.element.append(listPane, this.form);
     this.form.addEventListener("submit", (e) => {
       e.preventDefault();
       void this.save();
@@ -204,39 +152,52 @@ export class CommandManager {
   private retranslate() {
     this.listTitleText.textContent = t("commandManager.listTitle");
     this.addButton.textContent = t("commandManager.addNew");
-    this.guardButton.textContent = t("commandManager.guardrails");
-    this.guardButton.title = t("commandManager.guardrailsTitle");
-    this.keysButton.textContent = t("commandManager.keybindings");
     this.renderList();
     this.renderForm();
   }
 
-  get isOpen(): boolean {
-    return !this.overlay.hidden;
+  /** Opens Settings here, editing `target` (an existing id, or a prefilled new entry). */
+  open(
+    target?: string | Partial<StoredCommand>,
+    onClose?: () => void,
+    connectOverride?: (profile: StoredCommand) => void,
+  ) {
+    this.pending = target;
+    this.connectOverride = connectOverride;
+    this.window.open("connections", onClose);
   }
 
-  /** Opens the manager, editing `target` (an existing id, or a prefilled new entry). */
-  async open(target?: string | Partial<StoredCommand>, onClose?: () => void) {
-    this.onClose = onClose ?? (() => {});
-    this.connectOverride = undefined;
+  private close() {
+    this.window.close();
+  }
+
+  private profiles(): StoredCommand[] {
+    return this.commands.filter((c) => c.type === "ssh-profile");
+  }
+
+  private first(): StoredCommand {
+    return this.profiles()[0] ?? emptyCommand("ssh-profile");
+  }
+
+  async show() {
     await this.load();
     void this.loadVpns();
-    this.overlay.hidden = false;
-    if (typeof target === "string" && target.startsWith("new:")) {
-      this.edit({ ...emptyCommand(), command: target.slice(4) });
-    } else if (typeof target === "string") {
-      const existing = this.commands.find((c) => c.id === target);
-      this.edit(existing ?? this.commands[0] ?? emptyCommand());
+    const target = this.pending;
+    this.pending = undefined;
+    if (typeof target === "string") {
+      this.edit(this.commands.find((c) => c.id === target) ?? this.first());
     } else if (target) {
-      this.edit({ ...emptyCommand(target.type ?? "shell"), ...target, id: "" });
+      this.edit({ ...emptyCommand("ssh-profile"), ...target, id: "" });
+    } else if (this.editing) {
+      this.renderList();
+      this.renderForm();
     } else {
-      this.edit(this.commands[0] ?? emptyCommand());
+      this.edit(this.first());
     }
   }
 
-  close() {
-    this.overlay.hidden = true;
-    this.onClose();
+  hide(closing: boolean) {
+    if (closing) this.editing = false;
   }
 
   private async load() {
@@ -294,57 +255,55 @@ export class CommandManager {
     this.draft = { ...command };
     this.errors = {};
     this.deleteArmed = false;
+    this.editing = true;
+    this.advancedOpen = false;
     this.renderList();
     this.renderForm();
     this.form.querySelector<HTMLInputElement>("input, textarea")?.focus();
   }
 
   private renderList() {
-    this.count.textContent = ` · ${this.commands.length}`;
+    const profiles = this.profiles();
+    this.count.textContent = ` · ${profiles.length}`;
     this.list.replaceChildren();
-    if (this.commands.length === 0) {
+    if (profiles.length === 0) {
       this.list.append(el("div", "mgmt-empty", t("commandManager.emptyList")));
     }
-    for (const c of this.commands) {
-      const ssh = c.type === "ssh-profile";
-      const row = el("button", ssh ? "cmd-row host-card" : "cmd-row");
+    for (const c of profiles) {
+      const row = el("button", "cmd-row host-card");
       row.type = "button";
       if (c.id === this.draft.id) row.classList.add("sel");
 
       const main = el("div", "cr-main");
-      const name = el("div", "cr-name", c.name || c.command);
-      if (ssh && c.tmuxSession)
+      const name = el("div", "cr-name", c.name || (c.sshHost ?? ""));
+      if (c.tmuxSession)
         name.append(el("span", "cr-tag", t("commandManager.tmuxTag", { session: c.tmuxSession })));
-      main.append(name, el("div", "cr-sub", ssh ? (c.sshHost ?? "") : c.command));
+      main.append(name, el("div", "cr-sub", c.sshHost ?? ""));
 
-      if (ssh) {
-        const avatar = el("div", "host-avatar", initials(c));
-        const dot = el("span", "h-status unknown");
-        dot.title = t("commandManager.checking");
-        avatar.append(dot);
-        void checkReachable(c.id).then((r) => {
-          dot.className = `h-status ${r.state}`;
-          dot.title =
-            r.state === "online"
-              ? t("commandManager.online")
-              : r.state === "offline"
-                ? t("commandManager.offline", { reason: r.reason })
-                : t("commandManager.proxyUnknown");
-        });
-        const connect = el("span", "cr-connect", t("commandManager.connect"));
-        connect.title = t("commandManager.connectTitle", { host: c.sshHost ?? "" });
-        connect.addEventListener("click", (e) => {
-          e.stopPropagation();
-          // connect() first: callers that check "did a connection start?" from
-          // the onClose callback (the launcher's new-profile flow) need this
-          // to have already happened by the time close() fires onClose.
-          (this.connectOverride ?? this.connect)(c);
-          this.close();
-        });
-        row.append(avatar, main, connect);
-      } else {
-        row.append(el("span", "type-badge shell", "SH"), main);
-      }
+      const avatar = el("div", "host-avatar", initials(c));
+      const dot = el("span", "h-status unknown");
+      dot.title = t("commandManager.checking");
+      avatar.append(dot);
+      void checkReachable(c.id).then((r) => {
+        dot.className = `h-status ${r.state}`;
+        dot.title =
+          r.state === "online"
+            ? t("commandManager.online")
+            : r.state === "offline"
+              ? t("commandManager.offline", { reason: r.reason })
+              : t("commandManager.proxyUnknown");
+      });
+      const connect = el("span", "cr-connect", t("commandManager.connect"));
+      connect.title = t("commandManager.connectTitle", { host: c.sshHost ?? "" });
+      connect.addEventListener("click", (e) => {
+        e.stopPropagation();
+        // connect() first: callers that check "did a connection start?" from
+        // the onClose callback (the launcher's new-profile flow) need this
+        // to have already happened by the time close() fires onClose.
+        (this.connectOverride ?? this.connect)(c);
+        this.close();
+      });
+      row.append(avatar, main, connect);
       row.addEventListener("click", () => this.edit(c));
       this.list.append(row);
     }
@@ -358,31 +317,23 @@ export class CommandManager {
       el(
         "h3",
         undefined,
-        isNew ? t("commandManager.newTitle") : d.name || d.command || t("commandManager.untitled"),
+        isNew ? t("commandManager.newTitle") : d.name || d.sshHost || t("commandManager.untitled"),
       ),
     );
 
-    const typeField = el("div", "field");
-    typeField.append(el("label", undefined, t("commandManager.type")));
-    const toggle = el("div", "type-toggle");
-    for (const [type, label] of [
-      ["shell", t("commandManager.typeShell")],
-      ["ssh-profile", t("commandManager.typeSshProfile")],
-    ] as [CommandType, string][]) {
-      const opt = el("button", d.type === type ? "opt active" : "opt", label);
-      opt.type = "button";
-      opt.addEventListener("click", () => {
-        this.draft.type = type;
-        this.errors = {};
-        this.renderForm();
-      });
-      toggle.append(opt);
-    }
-    typeField.append(toggle);
-    this.form.append(typeField);
+    // The VPN settings, folded away: most connections have none.
+    const advanced = el("details", "mgmt-advanced");
+    const summary = el("summary", undefined, t("commandManager.advanced"));
+    if (d.vpnPreConnect || d.vpnPostDisconnect || d.homeNetworks?.length)
+      summary.append(el("span", "mgmt-advanced-set", t("commandManager.advancedSet")));
+    advanced.append(summary);
+    advanced.open =
+      this.advancedOpen || !!(this.errors.vpnPreConnect || this.errors.vpnPostDisconnect);
+    advanced.addEventListener("toggle", () => (this.advancedOpen = advanced.open));
 
     for (const spec of buildFields()) {
-      if (spec.for !== "both" && spec.for !== d.type) continue;
+      const vpn = spec.key === "vpnPreConnect" || spec.key === "vpnPostDisconnect";
+      const into: HTMLElement = vpn ? advanced : this.form;
       const field = el("div", "field");
       const id = `mgmt-${spec.key}`;
       const label = el("label", undefined, spec.label);
@@ -407,11 +358,13 @@ export class CommandManager {
       if (errorKey)
         field.append(el("div", "field-error", t(`commandManager.validation.${errorKey}`)));
       else if (spec.hint) field.append(el("div", "field-hint", spec.hint));
-      this.form.append(field);
+      // The description comes after the folded part, as it always came last.
+      if (spec.key === "description") this.form.append(advanced);
+      into.append(field);
 
       if (spec.key === "sshHost") this.form.append(this.transportField());
       if (spec.key === "sshPort") this.form.append(this.passwordField());
-      if (spec.key === "vpnPreConnect") this.form.append(this.homeNetworksField());
+      if (spec.key === "vpnPreConnect") advanced.append(this.homeNetworksField());
       if (spec.key === "vpnPostDisconnect") {
         const suggest = el("button", "btn ghost vpn-suggest", t("commandManager.vpnAutofill"));
         suggest.type = "button";
@@ -435,10 +388,7 @@ export class CommandManager {
       isNew ? t("commandManager.register") : t("commandManager.save"),
     );
     save.type = "submit";
-    const cancel = el("button", "btn ghost", t("commandManager.close"));
-    cancel.type = "button";
-    cancel.addEventListener("click", () => this.close());
-    actions.append(save, cancel);
+    actions.append(save);
     if (!isNew) {
       const del = el(
         "button",
@@ -575,7 +525,7 @@ export class CommandManager {
       setTimeout(() => {
         if (this.deleteArmed) {
           this.deleteArmed = false;
-          if (this.isOpen) this.renderForm();
+          this.renderForm();
         }
       }, 3000);
       return;
@@ -583,7 +533,7 @@ export class CommandManager {
     const removed = this.draft;
     this.commands = this.commands.filter((c) => c.id !== removed.id);
     await this.persist();
-    this.edit(this.commands[0] ?? emptyCommand());
+    this.edit(this.first());
     showToast(t("commandManager.deleted", { name: removed.name || removed.command }), 2500);
   }
 }

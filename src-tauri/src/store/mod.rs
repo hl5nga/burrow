@@ -88,6 +88,45 @@ impl Store {
         }
     }
 
+    /// Shell commands used to live in commands.json beside the SSH profiles,
+    /// where the panel's saved list never saw them. Moves them into
+    /// saved-commands.json (shown on every host), keeping a copy of the old
+    /// file. Nothing to do once they are gone.
+    pub fn merge_shell_commands(&self) -> std::io::Result<()> {
+        let moves = |c: &Command| c.kind == CommandType::Shell && !c.command.trim().is_empty();
+        let mut file = self.load::<CommandsFile>();
+        if !file.commands.iter().any(moves) {
+            return Ok(());
+        }
+        fs::copy(
+            self.path(CommandsFile::FILE_NAME),
+            self.path("commands.json.pre-merge"),
+        )?;
+        let mut saved = self.load::<SavedCommandsFile>();
+        for c in file.commands.iter().filter(|c| moves(c)) {
+            let command = c.command.trim();
+            if saved
+                .commands
+                .iter()
+                .any(|s| s.host.is_none() && s.command == command)
+            {
+                continue;
+            }
+            saved.commands.push(SavedCommand {
+                id: c.id.clone(),
+                command: command.into(),
+                host: None,
+                name: c.name.clone(),
+                description: c.description.clone(),
+            });
+        }
+        // Saved first: a failure in between leaves them in both files, and the
+        // next start finishes the job.
+        self.save(&saved)?;
+        file.commands.retain(|c| !moves(c));
+        self.save(&file)
+    }
+
     pub fn root(&self) -> &Path {
         &self.root
     }

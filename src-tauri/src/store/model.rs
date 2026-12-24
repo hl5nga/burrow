@@ -144,6 +144,11 @@ pub struct SavedCommand {
     pub command: String,
     /// The host it belongs to ("local" or a remote's name); None = every host.
     pub host: Option<String>,
+    /// Set for commands that came over from the old command manager.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub name: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub description: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
