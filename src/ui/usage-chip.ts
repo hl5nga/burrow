@@ -19,7 +19,7 @@ interface UsageSample {
 }
 
 /** The status-line script generation this build ships (usage.rs SCRIPT_VERSION). */
-const SCRIPT_VERSION = 2;
+const SCRIPT_VERSION = 3;
 
 const POLL_MS = 30_000;
 

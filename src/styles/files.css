@@ -443,8 +443,7 @@
 
 /* The highlight theme (github-dark) is unreadable on the light color
    profiles; these are GitHub's light colors for the same classes. */
-:root:is([data-theme="light"], [data-theme="sky"], [data-theme="paper"], [data-theme="mono"])
-  .viewer {
+:root:is([data-theme="paper"], [data-theme="mono"]) .viewer {
   .hljs,
   .hljs-subst,
   .hljs-emphasis,

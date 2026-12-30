@@ -369,9 +369,9 @@ const en: Loose<typeof ko> = {
     weekly: "Weekly limit",
     resetsIn: "resets in {{time}}",
     notInstalled:
-      "Not set up on this host. Installing adds a status-line hook to Claude Code's settings.json (a backup is kept) so Burrow can read the usage numbers.",
+      "Not set up on this host. Installing adds a status-line hook to Claude Code's settings.json (a backup is kept) so Burrow can read the usage numbers. A status line you already have keeps working.",
     noLimits:
-      "Claude Code reports no limits here (they only appear when signed in with a Pro/Max subscription).",
+      "Claude Code reports no limits here (they appear when signed in with a subscription, not an API key).",
     waiting: "Waiting for Claude Code's first reply on this host.",
     stale: "Last updated {{min}} min ago.",
     install: "Install",
@@ -684,8 +684,8 @@ const en: Loose<typeof ko> = {
     title: "Color theme",
     themes: {
       dark: "Dark",
-      light: "White",
-      sky: "Light blue",
+      navy: "Royal navy",
+      wine: "Deep wine",
       paper: "Paper",
       mono: "Monochrome",
     },

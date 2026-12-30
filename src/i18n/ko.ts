@@ -351,9 +351,9 @@ export default {
     weekly: "주간 한도",
     resetsIn: "{{time}} 후 초기화",
     notInstalled:
-      "이 호스트에는 아직 설정되지 않았습니다. 설치하면 Claude Code의 settings.json에 상태줄 훅이 추가되어(백업은 남깁니다) Burrow가 사용량을 읽을 수 있습니다.",
+      "이 호스트에는 아직 설정되지 않았습니다. 설치하면 Claude Code의 settings.json에 상태줄 훅이 추가되어(백업은 남깁니다) Burrow가 사용량을 읽을 수 있습니다. 이미 쓰던 상태줄은 계속 함께 동작합니다.",
     noLimits:
-      "여기서는 Claude Code가 한도 정보를 주지 않습니다 (Pro/Max 구독으로 로그인했을 때만 나옵니다).",
+      "여기서는 Claude Code가 한도 정보를 주지 않습니다 (API 키가 아닌 구독 계정으로 로그인했을 때 나옵니다).",
     waiting: "이 호스트에서 Claude Code의 첫 응답을 기다리는 중입니다.",
     stale: "{{min}}분 전에 갱신됐습니다.",
     install: "설치",
@@ -661,8 +661,8 @@ export default {
     title: "색상 테마",
     themes: {
       dark: "다크",
-      light: "화이트",
-      sky: "라이트 블루",
+      navy: "로얄 네이비",
+      wine: "짙은 와인",
       paper: "페이퍼",
       mono: "모노크롬",
     },

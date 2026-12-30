@@ -196,7 +196,7 @@ pub struct ConfigFile {
     /// Document viewer text size, 1 to 5; 3 is the default.
     #[serde(default = "default_viewer_font_level")]
     pub viewer_font_level: u8,
-    /// Color profile id ("dark", "light", "sky", "paper", "mono"); validated
+    /// Color profile id ("dark", "navy", "wine", "paper", "mono"); validated
     /// against the known set in the frontend (src/ui/theme-settings.ts), not
     /// here, so a new theme never needs a Rust change.
     #[serde(default = "default_theme")]

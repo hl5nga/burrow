@@ -9,8 +9,8 @@ export interface ThemeDef {
  * Labels live in i18n (themeChip.themes.<id>) since they're user-facing. */
 export const THEMES: ThemeDef[] = [
   { id: "dark" },
-  { id: "light" },
-  { id: "sky" },
+  { id: "navy" },
+  { id: "wine" },
   { id: "paper" },
   { id: "mono" },
 ];
