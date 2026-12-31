@@ -73,6 +73,7 @@ app.innerHTML = `
     <div class="divider"></div>
     <div class="seg cwd"></div>
     <div class="seg branch" hidden><span class="ico">⎇</span> <span class="branch-name"></span></div>
+    <div class="seg model" hidden></div>
     <div class="seg transport" hidden></div>
     <div class="seg agents-status" hidden></div>
   </footer>
@@ -85,6 +86,7 @@ const status = {
   cwd: app.querySelector<HTMLElement>(".statusbar .cwd")!,
   branch: app.querySelector<HTMLElement>(".statusbar .branch")!,
   branchName: app.querySelector<HTMLElement>(".statusbar .branch-name")!,
+  model: app.querySelector<HTMLElement>(".statusbar .model")!,
   transport: app.querySelector<HTMLElement>(".statusbar .transport")!,
   agentsStatus: app.querySelector<HTMLElement>(".statusbar .agents-status")!,
 };
@@ -134,6 +136,8 @@ status.transport.addEventListener("click", () => {
 // Set once the agent monitor exists: the git branch of the tmux window being
 // looked at, which beats the one the shell hook last reported for the tab.
 let tmuxBranch: () => string | undefined = () => undefined;
+// Likewise the model and effort of that window.
+let tmuxModel: () => string | undefined = () => undefined;
 
 function showContext(context: SessionContext | undefined) {
   lastContext = context;
@@ -150,6 +154,9 @@ function showContext(context: SessionContext | undefined) {
   const branch = tmuxBranch() ?? context?.branch ?? "";
   status.branch.hidden = !branch;
   status.branchName.textContent = branch;
+  const model = tmuxModel() ?? "";
+  status.model.hidden = !model;
+  status.model.textContent = model;
   status.cwd.title = context?.cwd ?? "";
   status.branch.title = branch;
   status.host.title = context?.host ?? "";
@@ -253,6 +260,7 @@ const files = new FileBrowser(app.querySelector<HTMLElement>(".workspace")!, () 
 const agents = new AgentMonitor(() => tabs.sshTabs(), updateAgentStatusBar);
 tabs.observe(agents);
 tmuxBranch = () => agents.activeBranch();
+tmuxModel = () => agents.activeModel()?.full;
 tabs.observe(new GuardrailPrompt());
 const frequent = new FrequentPanel(app.querySelector<HTMLElement>(".workspace")!, activeSession);
 const activeProfileId = () => tabs.sshTabs().find((x) => x.tab.isActive())?.profileId;

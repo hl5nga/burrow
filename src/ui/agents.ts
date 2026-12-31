@@ -620,6 +620,15 @@ export class AgentMonitor implements Overlay, TabObserver {
     return pane ? (pane.branch ?? "") : undefined;
   }
 
+  /** Model and effort of the Claude Code window being looked at, for the status
+   * bar; undefined when that window isn't Claude Code or reports neither. */
+  activeModel(): ModelInfo | undefined {
+    const ssh = this.sshTabs().find((t) => t.tab.isActive());
+    const pane = ssh && this.allPanes.get(ssh.profileId)?.find((p) => p.active);
+    const agent = pane && this.panes.get(`${ssh.profileId} ${pane.id}`);
+    return agent ? this.modelOf(agent) : undefined;
+  }
+
   /** Model and effort of a Claude Code window (other tools don't report them). */
   private modelOf(agent: PaneAgent): ModelInfo | undefined {
     return agent.tool === CLAUDE_CODE ? modelInfo(agent.pane.model, agent.pane.effort) : undefined;
